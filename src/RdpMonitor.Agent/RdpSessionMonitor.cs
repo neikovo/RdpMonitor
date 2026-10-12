@@ -140,6 +140,19 @@ public class RdpSessionMonitor : IDisposable
                 if (name is not null)
                     result[name] = dataNode.Value;
             }
+
+            // TerminalServices-LocalSessionManager events (21/23/24/25) keep User, Address and SessionID
+            // as plain child elements of <UserData><EventXML>, not as <Data Name="..."> nodes.
+            var userData = xml.Descendants().FirstOrDefault(e => e.Name.LocalName == "UserData");
+            if (userData is not null)
+            {
+                foreach (var leaf in userData.Descendants().Where(e => !e.HasElements))
+                {
+                    var name = leaf.Name.LocalName;
+                    if (!result.ContainsKey(name))
+                        result[name] = leaf.Value;
+                }
+            }
         }
         catch
         {
