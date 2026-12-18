@@ -99,9 +99,12 @@ public static class AgentEndpoints
             HttpRequest http,
             AppDbContext db,
             AlertService alertService,
+            NotificationQueue notifications,
             ILogger<Program> logger,
             CancellationToken ct) =>
         {
+            if (batch.Events is null || batch.Events.Any(e => e is null))
+                return Results.BadRequest("Malformed event list.");
             if (batch.Events.Count == 0) return Results.Ok();
             if (batch.Events.Count > MaxEventsPerBatch)
                 return Results.BadRequest($"At most {MaxEventsPerBatch} events per request.");
@@ -118,6 +121,8 @@ public static class AgentEndpoints
                 if (rule is not null) ignoreRules.Add((rule, s.IgnoreFailedLogons));
             }
             var ignored = 0;
+            var policy = await alertService.LoadPolicyAsync(ct);
+            var toNotify = new List<(EventEntity Event, bool Email, bool Telegram)>();
 
             foreach (var dto in batch.Events)
             {
@@ -143,14 +148,18 @@ public static class AgentEndpoints
                     Timestamp = dto.Timestamp,
                     ReceivedAt = DateTimeOffset.UtcNow,
                 };
+                // priority is decided before saving, so a stored event always has its real priority
+                var (email, telegram) = AlertService.Decide(entity, agent, policy);
                 db.Events.Add(entity);
-                await db.SaveChangesAsync(ct);
-
-                await alertService.ProcessAsync(entity, agent, ct);
+                if (email || telegram) toNotify.Add((entity, email, telegram));
             }
 
             agent.LastSeenAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
+
+            // Alerts are sent in the background: a slow mail server or Telegram never holds up the agent's request.
+            foreach (var n in toNotify)
+                notifications.Enqueue(new NotificationJob(n.Event.Id, n.Email, n.Telegram));
 
             logger.LogInformation("Stored {Count} event(s) from agent {Hostname} ({Ignored} ignored by source-address filter)",
                 batch.Events.Count - ignored, agent.Hostname, ignored);

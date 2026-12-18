@@ -49,6 +49,9 @@ namespace RdpMonitor.Server.Migrations
                     b.Property<long>("RegisteredAt")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("TelegramEnabled")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ApiKeyHash");
@@ -107,6 +110,9 @@ namespace RdpMonitor.Server.Migrations
                     b.Property<string>("SourceIp")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("TelegramSent")
+                        .HasColumnType("INTEGER");
+
                     b.Property<long>("Timestamp")
                         .HasColumnType("INTEGER");
 
@@ -133,6 +139,9 @@ namespace RdpMonitor.Server.Migrations
                     b.Property<int>("Severity")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("TelegramEnabled")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("EventType");
 
                     b.ToTable("EventTypeSettings");
@@ -142,73 +151,85 @@ namespace RdpMonitor.Server.Migrations
                         {
                             EventType = 0,
                             EmailEnabled = false,
-                            Severity = 0
+                            Severity = 0,
+                            TelegramEnabled = false
                         },
                         new
                         {
                             EventType = 1,
                             EmailEnabled = true,
-                            Severity = 3
+                            Severity = 3,
+                            TelegramEnabled = true
                         },
                         new
                         {
                             EventType = 2,
                             EmailEnabled = false,
-                            Severity = 0
+                            Severity = 0,
+                            TelegramEnabled = false
                         },
                         new
                         {
                             EventType = 3,
                             EmailEnabled = false,
-                            Severity = 1
+                            Severity = 1,
+                            TelegramEnabled = false
                         },
                         new
                         {
                             EventType = 4,
                             EmailEnabled = false,
-                            Severity = 1
+                            Severity = 1,
+                            TelegramEnabled = false
                         },
                         new
                         {
                             EventType = 5,
                             EmailEnabled = false,
-                            Severity = 0
+                            Severity = 0,
+                            TelegramEnabled = false
                         },
                         new
                         {
                             EventType = 6,
                             EmailEnabled = false,
-                            Severity = 0
+                            Severity = 0,
+                            TelegramEnabled = false
                         },
                         new
                         {
                             EventType = 7,
                             EmailEnabled = false,
-                            Severity = 2
+                            Severity = 2,
+                            TelegramEnabled = false
                         },
                         new
                         {
                             EventType = 8,
                             EmailEnabled = false,
-                            Severity = 0
+                            Severity = 0,
+                            TelegramEnabled = false
                         },
                         new
                         {
                             EventType = 9,
                             EmailEnabled = false,
-                            Severity = 2
+                            Severity = 2,
+                            TelegramEnabled = false
                         },
                         new
                         {
                             EventType = 10,
                             EmailEnabled = false,
-                            Severity = 2
+                            Severity = 2,
+                            TelegramEnabled = false
                         },
                         new
                         {
                             EventType = 11,
                             EmailEnabled = false,
-                            Severity = 3
+                            Severity = 3,
+                            TelegramEnabled = false
                         });
                 });
 

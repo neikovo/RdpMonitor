@@ -41,6 +41,7 @@
             <th>Source IP</th>
             <th>Details</th>
             <th>E-mail sent</th>
+            <th>Telegram sent</th>
         </tr>
     </thead>
     <tbody>
@@ -67,6 +68,7 @@
                 <td>@e.SourceIp</td>
                 <td class="small text-break" style="max-width: 520px; white-space: pre-line;">@e.Details</td>
                 <td>@(e.EmailSent ? "Yes" : "No")</td>
+                <td>@(e.TelegramSent ? "Yes" : "No")</td>
             </tr>
         }
     </tbody>

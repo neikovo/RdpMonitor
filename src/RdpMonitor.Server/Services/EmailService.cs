@@ -18,16 +18,42 @@ public class EmailService
 
     public bool IsConfigured => !string.IsNullOrWhiteSpace(_smtp.Host) && !string.IsNullOrWhiteSpace(_smtp.FromAddress);
 
-    public async Task<bool> SendAlertAsync(IEnumerable<string> recipients, EventEntity evt, AgentEntity agent, CancellationToken ct)
-    {
-        var toList = recipients.ToList();
-        if (!IsConfigured || toList.Count == 0) return false;
+    public static bool IsValidAddress(string? address) =>
+        !string.IsNullOrWhiteSpace(address) && MailAddress.TryCreate(address.Trim(), out var m) && m.Address == address.Trim();
 
+    public async Task<bool> SendAlertAsync(IEnumerable<string> recipients, EventEntity evt, AgentEntity agent, TimeSpan timeout, CancellationToken ct)
+    {
+        // the host name comes from the monitored machine: strip control characters so it cannot inject mail headers
+        var subject = $"[RDP Monitor] {evt.Severity} - {evt.EventType} on {InputSanitizer.Line(agent.Hostname, 100)}";
+        var ok = await SendTextAsync(recipients, subject, BuildBody(evt, agent), timeout, ct);
+        if (!ok) _logger.LogError("Alert e-mail for event {EventId} was not sent", evt.Id);
+        return ok;
+    }
+
+    /// <summary>
+    /// Sends one plain-text message. Addresses that are not valid are skipped (and logged) instead of stopping the
+    /// mail to everyone; the whole send is given up after <paramref name="timeout"/>.
+    /// </summary>
+    public async Task<bool> SendTextAsync(IEnumerable<string> recipients, string subject, string body, TimeSpan timeout, CancellationToken ct)
+    {
+        if (!IsConfigured) return false;
+
+        var valid = new List<string>();
+        foreach (var r in recipients)
+        {
+            if (IsValidAddress(r)) valid.Add(r.Trim());
+            else _logger.LogWarning("Skipping recipient {Address}: not a valid e-mail address (fix it in Settings)", r);
+        }
+        if (valid.Count == 0) return false;
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(timeout);
         try
         {
             using var client = new SmtpClient(_smtp.Host, _smtp.Port)
             {
                 EnableSsl = _smtp.UseSsl,
+                Timeout = (int)timeout.TotalMilliseconds,
             };
             if (!string.IsNullOrEmpty(_smtp.Username))
                 client.Credentials = new NetworkCredential(_smtp.Username, _smtp.Password);
@@ -35,19 +61,23 @@ public class EmailService
             using var message = new MailMessage
             {
                 From = new MailAddress(_smtp.FromAddress, _smtp.FromName),
-                // the host name comes from the monitored machine: strip control characters so it cannot inject mail headers
-                Subject = $"[RDP Monitor] {evt.Severity} - {evt.EventType} on {InputSanitizer.Line(agent.Hostname, 100)}",
-                Body = BuildBody(evt, agent),
+                Subject = subject,
+                Body = body,
                 IsBodyHtml = false,
             };
-            foreach (var to in toList) message.To.Add(to);
+            foreach (var to in valid) message.To.Add(to);
 
-            await client.SendMailAsync(message, ct);
+            await client.SendMailAsync(message, timeoutCts.Token);
             return true;
         }
-        catch (Exception ex)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            _logger.LogError(ex, "Failed to send alert email for event {EventId}", evt.Id);
+            _logger.LogError("Mail server {Host}:{Port} did not finish within {Seconds} seconds; e-mail not sent", _smtp.Host, _smtp.Port, timeout.TotalSeconds);
+            return false;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Failed to send e-mail \"{Subject}\"", subject);
             return false;
         }
     }

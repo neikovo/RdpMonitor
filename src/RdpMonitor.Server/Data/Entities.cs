@@ -19,6 +19,9 @@ public class AgentEntity
     /// <summary>When true, this agent's events are stored but never trigger email alerts (e.g. a known jump box).</summary>
     public bool IsMuted { get; set; }
 
+    /// <summary>When false, this agent's alerts are never sent to Telegram (e-mail is not affected). New agents start with it on.</summary>
+    public bool TelegramEnabled { get; set; } = true;
+
     public List<EventEntity> Events { get; set; } = new();
 }
 
@@ -36,6 +39,7 @@ public class EventEntity
 
     public AlertSeverity Severity { get; set; }
     public bool EmailSent { get; set; }
+    public bool TelegramSent { get; set; }
 
     public DateTimeOffset Timestamp { get; set; }
     public DateTimeOffset ReceivedAt { get; set; }
@@ -47,6 +51,7 @@ public class EventTypeSetting
     public RdpEventType EventType { get; set; }
     public AlertSeverity Severity { get; set; }
     public bool EmailEnabled { get; set; }
+    public bool TelegramEnabled { get; set; }
 }
 
 public class Recipient

@@ -48,7 +48,7 @@ public class AppDbContext : DbContext
         // Sensible defaults so the admin doesn't have to configure anything before alerts start working.
         modelBuilder.Entity<EventTypeSetting>().HasData(
             new EventTypeSetting { EventType = RdpEventType.RdpLogonSuccess, Severity = AlertSeverity.Info, EmailEnabled = false },
-            new EventTypeSetting { EventType = RdpEventType.RdpLogonFailed, Severity = AlertSeverity.High, EmailEnabled = true },
+            new EventTypeSetting { EventType = RdpEventType.RdpLogonFailed, Severity = AlertSeverity.High, EmailEnabled = true, TelegramEnabled = true },
             new EventTypeSetting { EventType = RdpEventType.RdpLogoff, Severity = AlertSeverity.Info, EmailEnabled = false },
             new EventTypeSetting { EventType = RdpEventType.RdpDisconnect, Severity = AlertSeverity.Low, EmailEnabled = false },
             new EventTypeSetting { EventType = RdpEventType.RdpReconnect, Severity = AlertSeverity.Low, EmailEnabled = false },

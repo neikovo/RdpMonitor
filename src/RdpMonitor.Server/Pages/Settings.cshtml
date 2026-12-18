@@ -1,6 +1,7 @@
 @page
 @model RdpMonitor.Server.Pages.SettingsModel
 @using RdpMonitor.Shared
+@using RdpMonitor.Server.Services
 @{
     ViewData["Title"] = "Settings";
 }
@@ -17,13 +18,14 @@
 }
 
 <h4>Alert priority by event type</h4>
-<p class="text-muted">Here you set the priority of each event type and whether it sends an e-mail. An event sends an e-mail only if it is enabled here <em>and</em> its priority is equal to or above the global threshold (see appsettings.json → Alerts:MinSeverityToEmail).</p>
+<p class="text-muted">Here you set the priority of each event type and whether it sends an e-mail and a Telegram message. An event sends an e-mail only if it is enabled here <em>and</em> its priority is equal to or above the global threshold (see appsettings.json → Alerts:MinSeverityToEmail). For Telegram the threshold is set below, in <a href="#telegram">Telegram alerts</a>, and each agent can be switched on or off for Telegram on the Dashboard. Each channel sends at most @NotificationDispatcher.PerMinute single alerts per minute; above that you get one summary per minute.</p>
 <table class="table table-sm align-middle">
     <thead>
         <tr>
             <th>Event type</th>
             <th>Priority</th>
             <th>Sends e-mail</th>
+            <th>Sends Telegram</th>
             <th></th>
         </tr>
     </thead>
@@ -46,6 +48,9 @@
                     </td>
                     <td>
                         <input type="checkbox" class="form-check-input" name="emailEnabled" value="true" checked="@s.EmailEnabled" />
+                    </td>
+                    <td>
+                        <input type="checkbox" class="form-check-input" name="telegramEnabled" value="true" checked="@s.TelegramEnabled" />
                     </td>
                     <td>
                         <button type="submit" class="btn btn-sm btn-outline-primary">Save</button>
@@ -97,6 +102,105 @@
         <button type="submit" class="btn btn-primary">Add recipient</button>
     </div>
 </form>
+
+
+<h4 class="mt-5" id="telegram">Telegram alerts</h4>
+<p class="text-muted">
+    Alerts can also go to Telegram - to you or to a group. Setup, once:
+    1) in Telegram write to <strong>@@BotFather</strong>, send <code>/newbot</code> and copy the token it gives you;
+    2) paste the token below and press <em>Save</em>;
+    3) write any message to your new bot (or add the bot to your group and write there);
+    4) press <em>Find chat ID</em> and choose the chat; 5) tick <em>Send alerts to Telegram</em>, save, and press <em>Send test message</em>.
+    This server must be able to reach <code>api.telegram.org</code> on port 443. Messages contain the server name, user, source IP and details, the same as the e-mail.
+</p>
+<p>
+    Bot: <strong>@(Model.Telegram.HasToken ? (string.IsNullOrEmpty(Model.Telegram.BotName) ? "set" : Model.Telegram.BotName) : "not set")</strong>,
+    chat: <strong>@(string.IsNullOrEmpty(Model.Telegram.ChatId) ? "not set" : Model.Telegram.ChatId)</strong>,
+    alerts: @if (Model.Telegram.IsReady) { <span class="badge bg-success">on</span> } else { <span class="badge bg-secondary">off</span> }
+</p>
+
+<form method="post" asp-page-handler="SaveTelegram" class="row g-2 align-items-end" autocomplete="off">
+    <div class="col-12 form-check ms-1">
+        <input asp-for="TgEnabled" class="form-check-input" type="checkbox" />
+        <label asp-for="TgEnabled" class="form-check-label">Send alerts to Telegram</label>
+    </div>
+    <div class="col-md-5">
+        <label asp-for="TgToken" class="form-label">Bot token</label>
+        <input asp-for="TgToken" type="password" class="form-control" autocomplete="new-password"
+               placeholder="@(Model.Telegram.HasToken ? "saved - leave empty to keep it" : "123456789:AA...")" value="" />
+    </div>
+    <div class="col-md-3">
+        <label asp-for="TgChatId" class="form-label">Chat ID</label>
+        <input asp-for="TgChatId" class="form-control" placeholder="use Find chat ID" />
+    </div>
+    <div class="col-md-2">
+        <label asp-for="TgMinSeverity" class="form-label">Lowest priority</label>
+        <select asp-for="TgMinSeverity" class="form-select">
+            @foreach (var sev in Enum.GetValues<AlertSeverity>())
+            {
+                <option value="@sev">@sev and above</option>
+            }
+        </select>
+    </div>
+    <div class="col-md-5">
+        <label asp-for="TgProxy" class="form-label">Proxy (only if this server reaches the internet through one)</label>
+        <input asp-for="TgProxy" class="form-control" placeholder="http://proxy.company.local:8080" />
+    </div>
+    <div class="col-12">
+        <button type="submit" class="btn btn-primary">Save</button>
+    </div>
+</form>
+
+<div class="mt-2">
+    <form method="post" asp-page-handler="FindTelegramChat" class="d-inline">
+        <button type="submit" class="btn btn-outline-primary btn-sm">Find chat ID</button>
+    </form>
+    <form method="post" asp-page-handler="TestTelegram" class="d-inline">
+        <button type="submit" class="btn btn-outline-success btn-sm">Send test message</button>
+    </form>
+    @if (Model.Telegram.HasToken)
+    {
+        <form method="post" asp-page-handler="RemoveTelegramToken" class="d-inline"
+              onsubmit="return confirm('Remove the bot token? Telegram alerts will stop until you enter a token again.');">
+            <button type="submit" class="btn btn-outline-danger btn-sm">Remove bot token</button>
+        </form>
+    }
+</div>
+
+@if (Model.FoundChats is not null)
+{
+    <div class="card mt-3">
+        <div class="card-body">
+            @if (Model.FoundChats.Count == 0)
+            {
+                <p class="mb-0">No chats found. Write a message to the bot in Telegram (in a group: add the bot, then write in the group), wait a few seconds and press <em>Find chat ID</em> again.</p>
+            }
+            else
+            {
+                <p>Chats that recently wrote to the bot - choose the one that should receive the alerts:</p>
+                <table class="table table-sm align-middle mb-0">
+                    <thead><tr><th>Name</th><th>Kind</th><th>Chat ID</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var c in Model.FoundChats)
+                        {
+                            <tr>
+                                <td>@c.Name</td>
+                                <td>@(c.Type == "private" ? "person" : c.Type)</td>
+                                <td><code>@c.Id</code></td>
+                                <td>
+                                    <form method="post" asp-page-handler="UseTelegramChat" class="d-inline">
+                                        <input type="hidden" name="chatId" value="@c.Id" />
+                                        <button type="submit" class="btn btn-sm btn-primary">Use this chat</button>
+                                    </form>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </div>
+    </div>
+}
 
 <h4 class="mt-5">Ignored source addresses</h4>
 <p class="text-muted">

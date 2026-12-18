@@ -11,12 +11,24 @@ public class SettingsModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly ILogger<SettingsModel> _logger;
+    private readonly TelegramService _telegram;
 
-    public SettingsModel(AppDbContext db, ILogger<SettingsModel> logger)
+    public SettingsModel(AppDbContext db, ILogger<SettingsModel> logger, TelegramService telegram)
     {
         _db = db;
         _logger = logger;
+        _telegram = telegram;
     }
+
+    public TelegramSettings Telegram { get; set; } = new();
+    /// <summary>Chats found by "Find chat ID" (shown once, not stored).</summary>
+    public List<TelegramChat>? FoundChats { get; set; }
+
+    [BindProperty] public bool TgEnabled { get; set; }
+    [BindProperty] public string? TgToken { get; set; }
+    [BindProperty] public string? TgChatId { get; set; }
+    [BindProperty] public AlertSeverity TgMinSeverity { get; set; } = AlertSeverity.Medium;
+    [BindProperty] public string? TgProxy { get; set; }
 
     public int RetentionDaysCurrent { get; set; }
     public int StoredEventCount { get; set; }
@@ -49,6 +61,17 @@ public class SettingsModel : PageModel
 
     public async Task OnGetAsync()
     {
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        Telegram = await TelegramSettings.LoadAsync(_db, HttpContext.RequestAborted);
+        TgEnabled = Telegram.Enabled;
+        TgChatId = Telegram.ChatId;
+        TgMinSeverity = Telegram.MinSeverity;
+        TgProxy = Telegram.Proxy;
+
         TypeSettings = await _db.EventTypeSettings.OrderBy(s => s.EventType).ToListAsync();
         Recipients = await _db.Recipients.OrderBy(r => r.Email).ToListAsync();
         IgnoredSources = await _db.IgnoredSources.OrderBy(s => s.Address).ToListAsync();
@@ -144,13 +167,14 @@ public class SettingsModel : PageModel
         return RedirectToPage();
     }
 
-    public async Task<IActionResult> OnPostUpdateTypeAsync(RdpEventType eventType, AlertSeverity severity, bool emailEnabled)
+    public async Task<IActionResult> OnPostUpdateTypeAsync(RdpEventType eventType, AlertSeverity severity, bool emailEnabled, bool telegramEnabled)
     {
         var setting = await _db.EventTypeSettings.FindAsync(eventType);
         if (setting is not null)
         {
             setting.Severity = severity;
             setting.EmailEnabled = emailEnabled;
+            setting.TelegramEnabled = telegramEnabled;
             await _db.SaveChangesAsync();
         }
         return RedirectToPage();
@@ -160,6 +184,11 @@ public class SettingsModel : PageModel
     {
         if (!string.IsNullOrWhiteSpace(NewRecipientEmail))
         {
+            if (!EmailService.IsValidAddress(NewRecipientEmail))
+            {
+                Error = $"\"{NewRecipientEmail.Trim()}\" is not a valid e-mail address. Nothing was added.";
+                return RedirectToPage();
+            }
             _db.Recipients.Add(new Recipient { Email = NewRecipientEmail.Trim(), DisplayName = NewRecipientName, Enabled = true });
             await _db.SaveChangesAsync();
         }
@@ -186,5 +215,123 @@ public class SettingsModel : PageModel
             await _db.SaveChangesAsync();
         }
         return RedirectToPage();
+    }
+
+    // ---------------- Telegram ----------------
+
+    public async Task<IActionResult> OnPostSaveTelegramAsync()
+    {
+        var ct = HttpContext.RequestAborted;
+        var s = await TelegramSettings.LoadAsync(_db, ct);
+
+        var proxy = (TgProxy ?? "").Trim();
+        if (!TelegramService.IsValidProxy(proxy))
+        {
+            Error = "Proxy must look like http://proxy.company.local:8080 (or stay empty). Nothing was changed.";
+            return RedirectToPage(null, null, "telegram");
+        }
+
+        var chatId = (TgChatId ?? "").Trim();
+        if (chatId.Length > 0 && !System.Text.RegularExpressions.Regex.IsMatch(chatId, @"^(-?\d{1,20}|@[A-Za-z0-9_]{5,64})$"))
+        {
+            Error = "Chat ID is a number such as 123456789 or -1001234567890 (use \"Find chat ID\"). Nothing was changed.";
+            return RedirectToPage(null, null, "telegram");
+        }
+
+        var newToken = (TgToken ?? "").Trim();
+        if (newToken.Length > 0)
+        {
+            // check the token before keeping it, so a typo is noticed now and not at the first real alert
+            var (botName, error) = await _telegram.GetMeAsync(newToken, proxy, ct);
+            if (botName is null)
+            {
+                Error = "The bot token was not accepted: " + error + " Nothing was changed.";
+                return RedirectToPage(null, null, "telegram");
+            }
+            s.BotToken = newToken;
+            s.BotName = botName;
+        }
+
+        s.Enabled = TgEnabled;
+        s.ChatId = chatId;
+        s.MinSeverity = TgMinSeverity;
+        s.Proxy = proxy;
+        await s.SaveAsync(_db, ct);
+
+        _logger.LogWarning("Telegram settings were changed from the dashboard by {Ip} (enabled: {Enabled}, token changed: {TokenChanged})",
+            HttpContext.Connection.RemoteIpAddress, s.Enabled, newToken.Length > 0);
+
+        Message = !s.HasToken ? "Saved. Enter the bot token from @BotFather to finish."
+            : s.ChatId.Length == 0 ? $"Saved. Bot {s.BotName} is set; now write to it in Telegram and press \"Find chat ID\"."
+            : !s.Enabled ? "Saved. Telegram alerts are switched off."
+            : "Saved. Telegram alerts are on - press \"Send test message\" to check.";
+        return RedirectToPage(null, null, "telegram");
+    }
+
+    public async Task<IActionResult> OnPostFindTelegramChatAsync()
+    {
+        var ct = HttpContext.RequestAborted;
+        var s = await TelegramSettings.LoadAsync(_db, ct);
+        if (!s.HasToken)
+        {
+            Error = "Save the bot token first.";
+            return RedirectToPage(null, null, "telegram");
+        }
+
+        var (chats, error) = await _telegram.FindChatsAsync(s.BotToken, s.Proxy, ct);
+        if (error is not null)
+        {
+            Error = error;
+            return RedirectToPage(null, null, "telegram");
+        }
+
+        await LoadAsync();
+        FoundChats = chats;
+        return Page();
+    }
+
+    public async Task<IActionResult> OnPostUseTelegramChatAsync(string chatId)
+    {
+        var ct = HttpContext.RequestAborted;
+        var s = await TelegramSettings.LoadAsync(_db, ct);
+        chatId = (chatId ?? "").Trim();
+        if (!System.Text.RegularExpressions.Regex.IsMatch(chatId, @"^-?\d{1,20}$"))
+        {
+            Error = "Invalid chat ID.";
+            return RedirectToPage(null, null, "telegram");
+        }
+        s.ChatId = chatId;
+        await s.SaveAsync(_db, ct);
+        Message = $"Chat {chatId} will receive the alerts." + (s.Enabled ? " Press \"Send test message\" to check." : " Tick \"Send alerts to Telegram\" and save to switch them on.");
+        return RedirectToPage(null, null, "telegram");
+    }
+
+    public async Task<IActionResult> OnPostTestTelegramAsync()
+    {
+        var ct = HttpContext.RequestAborted;
+        var s = await TelegramSettings.LoadAsync(_db, ct);
+        if (!s.HasToken || s.ChatId.Length == 0)
+        {
+            Error = "Set the bot token and the chat ID first.";
+            return RedirectToPage(null, null, "telegram");
+        }
+
+        var r = await _telegram.SendTextAsync(s, $"✅ RDP Monitor test message from {Environment.MachineName} at {DateTime.Now:yyyy-MM-dd HH:mm:ss}. Telegram alerts work.", ct);
+        if (r.Ok) Message = "Test message sent. Check Telegram." + (s.Enabled ? "" : " (Alerts are still switched off - tick \"Send alerts to Telegram\" and save.)");
+        else Error = "Test message was not sent: " + r.Error;
+        return RedirectToPage(null, null, "telegram");
+    }
+
+    public async Task<IActionResult> OnPostRemoveTelegramTokenAsync()
+    {
+        var ct = HttpContext.RequestAborted;
+        var s = await TelegramSettings.LoadAsync(_db, ct);
+        s.BotToken = "";
+        s.BotName = "";
+        s.Enabled = false;
+        await s.SaveAsync(_db, ct);
+        _logger.LogWarning("Telegram bot token was removed from the dashboard by {Ip}", HttpContext.Connection.RemoteIpAddress);
+        Message = "Bot token removed; Telegram alerts are off.";
+        return RedirectToPage(null, null, "telegram");
     }
 }

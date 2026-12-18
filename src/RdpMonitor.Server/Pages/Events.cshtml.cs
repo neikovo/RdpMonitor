@@ -48,7 +48,7 @@ public class EventsModel : PageModel
         var agentNames = await _db.Agents.AsNoTracking().ToDictionaryAsync(a => a.Id, a => a.Hostname);
 
         var sb = new StringBuilder();
-        CsvExport.Row(sb, "Time (local)", "Time (UTC)", "Agent", "Type", "Priority", "User", "Source IP", "Session", "Details", "E-mail sent");
+        CsvExport.Row(sb, "Time (local)", "Time (UTC)", "Agent", "Type", "Priority", "User", "Source IP", "Session", "Details", "E-mail sent", "Telegram sent");
         foreach (var e in rows)
         {
             CsvExport.Row(sb,
@@ -61,7 +61,8 @@ public class EventsModel : PageModel
                 e.SourceIp,
                 e.SessionId?.ToString(),
                 e.Details,
-                e.EmailSent ? "Yes" : "No");
+                e.EmailSent ? "Yes" : "No",
+                e.TelegramSent ? "Yes" : "No");
         }
 
         // UTF-8 with a byte-order mark so Excel shows non-Latin characters correctly

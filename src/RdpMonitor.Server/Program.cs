@@ -85,6 +85,9 @@ builder.Services.AddDbContext<AppDbContext>(options => options.UseSqlite($"Data 
 builder.Services.AddHostedService<RetentionService>();
 builder.Services.AddScoped<AlertService>();
 builder.Services.AddSingleton<EmailService>();
+builder.Services.AddSingleton<TelegramService>();
+builder.Services.AddSingleton<NotificationQueue>();
+builder.Services.AddHostedService<NotificationDispatcher>();
 
 builder.Services.AddRazorPages(options =>
 {

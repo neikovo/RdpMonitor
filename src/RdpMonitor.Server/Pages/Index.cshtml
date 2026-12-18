@@ -15,6 +15,11 @@
     <div class="alert alert-danger py-2">@Model.Error</div>
 }
 
+@if (!Model.TelegramReady && Model.Agents.Count > 0)
+{
+    <p class="text-muted small">Telegram alerts are not set up yet (Settings → Telegram alerts); the Telegram switches below take effect once they are.</p>
+}
+
 @if (Model.Agents.Count == 0)
 {
     <div class="alert alert-info">No agents registered yet. Install an agent on a server and it will appear here automatically.</div>
@@ -32,6 +37,7 @@ else
                 <th>Events (24h)</th>
                 <th>High priority (24h)</th>
                 <th>Muted</th>
+                <th title="Send this agent's alerts to Telegram">Telegram</th>
                 <th></th>
             </tr>
         </thead>
@@ -65,6 +71,12 @@ else
                         }
                     </td>
                     <td>@(a.IsMuted ? "Yes" : "No")</td>
+                    <td>
+                        <form method="post" asp-page-handler="ToggleTelegram" asp-route-id="@a.Id" class="d-inline">
+                            <button type="submit" class="btn btn-sm @(a.TelegramEnabled ? "btn-success" : "btn-outline-secondary")"
+                                    title="@(a.TelegramEnabled ? "On - click to stop sending this agent's alerts to Telegram" : "Off - click to send this agent's alerts to Telegram")">@(a.TelegramEnabled ? "On" : "Off")</button>
+                        </form>
+                    </td>
                     <td class="text-end">
                         <a class="btn btn-sm btn-outline-primary" href="/Events?agentId=@a.Id">Events</a>
                         <form method="post" asp-page-handler="ToggleMute" asp-route-id="@a.Id" class="d-inline">

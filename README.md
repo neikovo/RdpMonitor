@@ -3,7 +3,7 @@
 An agent/server system that monitors RDP sessions and suspicious processes on Windows Server 2022 and newer.
 
 - **Agent** - a Windows service on every monitored server: detects RDP events and suspicious process starts and reports them to the central server. (A file audit is prepared but needs the Windows file-audit policy to be enabled.)
-- **Server** - central: receives the data, stores it (SQLite), sends e-mail alerts by priority and serves a web dashboard.
+- **Server** - central: receives the data, stores it (SQLite), sends e-mail and Telegram alerts by priority and serves a web dashboard.
 
 **Installation and operation: see [INSTALL.md](INSTALL.md).**
 
@@ -14,6 +14,8 @@ An agent/server system that monitors RDP sessions and suspicious processes on Wi
 - RDP logon, logoff, disconnect, reconnect and **failed logons** (with and without NLA), with source IP
 - **Suspicious process** audit: configurable list of programs and command-line regex patterns; each record shows the program, command line, why it was flagged, the parent process, PID and privileges
 - Priority per event type, global e-mail threshold, per-agent mute, multiple recipients
+- **Telegram alerts** (optional): to a person or a group, set up from the dashboard in a few clicks, switched on or off **per agent**
+- Alerts are sent in the background with a per-minute limit and a summary, so a mail server outage or a password-guessing flood never stops event storage or buries your inbox
 - **Ignored source addresses** (an IP or a CIDR network, e.g. your admin jump server): events from them are not recorded; failed logons are still reported unless you say otherwise
 - **Export** the events (with the current filters) to CSV
 - **Automatic cleanup** of old events (7 days by default; set in the dashboard, 0 = keep forever)
