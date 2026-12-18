@@ -1,0 +1,36 @@
+@page
+@model RdpMonitor.Server.Pages.LoginCodeModel
+@{
+    ViewData["Title"] = "Sign in";
+    Layout = null;
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <title>RDP Monitor - Sign in</title>
+    <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
+</head>
+<body class="bg-light">
+    <div class="d-flex align-items-center justify-content-center" style="min-height:100vh;">
+        <div class="card shadow-sm" style="width: 360px;">
+            <div class="card-body">
+                <h4 class="card-title mb-3">RDP Monitor - Sign in</h4>
+                <p class="text-muted">Enter the 6-digit code from the authenticator app on your phone.</p>
+                @if (!string.IsNullOrEmpty(Model.Error))
+                {
+                    <div class="alert alert-danger py-2">@Model.Error</div>
+                }
+                <form method="post" asp-route-returnUrl="@Model.ReturnUrl">
+                    <div class="mb-3">
+                        <input asp-for="Code" class="form-control form-control-lg text-center" inputmode="numeric" autocomplete="one-time-code"
+                               placeholder="123 456" autofocus value="" />
+                    </div>
+                    <button type="submit" class="btn btn-primary w-100">Sign in</button>
+                </form>
+                <p class="small text-muted mt-3 mb-0">No phone? Enter one of your recovery codes (for example <code>ABCD-EFGH</code>) instead.</p>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

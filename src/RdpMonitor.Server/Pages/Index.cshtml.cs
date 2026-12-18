@@ -34,6 +34,7 @@ public class IndexModel : PageModel
     }
 
     public List<AgentRow> Agents { get; set; } = new();
+    public bool TwoStepOff { get; set; }
 
     [TempData]
     public string? Message { get; set; }
@@ -47,6 +48,7 @@ public class IndexModel : PageModel
         var onlineThreshold = TimeSpan.FromMinutes(3);
         var since = now.AddHours(-24);
 
+        TwoStepOff = !await TwoStepStore.IsEnabledAsync(_db, HttpContext.RequestAborted);
         var agents = await _db.Agents.AsNoTracking().OrderBy(a => a.Hostname).ToListAsync();
         var recentEvents = await _db.Events.AsNoTracking()
             .Where(e => e.ReceivedAt >= since)

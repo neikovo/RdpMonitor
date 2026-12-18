@@ -1,0 +1,112 @@
+@page
+@model RdpMonitor.Server.Pages.SecurityModel
+@{
+    ViewData["Title"] = "Security";
+}
+
+<h2 class="mb-3">Security</h2>
+
+@if (!string.IsNullOrEmpty(Model.Message))
+{
+    <div class="alert alert-success py-2">@Model.Message</div>
+}
+@if (!string.IsNullOrEmpty(Model.Error))
+{
+    <div class="alert alert-danger py-2">@Model.Error</div>
+}
+
+<h4>Two-step sign-in</h4>
+<p class="text-muted">
+    With two-step sign-in the dashboard asks, after the password, for a 6-digit code from an authenticator app on your phone
+    (Google Authenticator, Microsoft Authenticator or any app that supports "TOTP" codes). A stolen password alone is then not enough.
+    The server does not need internet for this.
+</p>
+
+@if (Model.NewRecoveryCodes is not null)
+{
+    <div class="card border-warning mb-4">
+        <div class="card-body">
+            <h5 class="card-title">Your recovery codes - save them now</h5>
+            <p>
+                Each code works <strong>once</strong>, instead of the code from the phone, if the phone is lost or broken.
+                They are shown <strong>only now</strong>. Print them or keep them in a safe place (not on the same phone).
+            </p>
+            <pre class="fs-5 mb-2">@string.Join("\n", Model.NewRecoveryCodes)</pre>
+            <a class="btn btn-primary" asp-page="/Security">I have saved them</a>
+        </div>
+    </div>
+}
+
+@if (Model.SetupQr is not null)
+{
+    <div class="card mb-4">
+        <div class="card-body">
+            <h5 class="card-title">Set up</h5>
+            <ol>
+                <li>Open the authenticator app on your phone and add an account (usually <strong>+</strong> → <em>Scan a QR code</em>).</li>
+                <li>Scan this code:
+                    <div class="my-2"><img src="@Model.SetupQr" alt="QR code for the authenticator app" width="230" height="230" /></div>
+                    or type the key by hand (time-based): <code class="fs-6">@Model.SetupKey</code>
+                </li>
+                <li>Enter the 6-digit code the app now shows:</li>
+            </ol>
+            <form method="post" asp-page-handler="Confirm" class="row g-2 align-items-center" autocomplete="off">
+                <div class="col-auto">
+                    <input name="code" class="form-control" inputmode="numeric" autocomplete="one-time-code" placeholder="123 456" required autofocus />
+                </div>
+                <div class="col-auto">
+                    <button type="submit" class="btn btn-success">Turn on</button>
+                </div>
+            </form>
+        </div>
+    </div>
+}
+else if (!Model.Enabled)
+{
+    <p>Status: <span class="badge bg-secondary">off</span></p>
+    <form method="post" asp-page-handler="Begin">
+        <button type="submit" class="btn btn-primary">Set up two-step sign-in</button>
+    </form>
+}
+else
+{
+    <p>
+        Status: <span class="badge bg-success">on</span>.
+        Recovery codes left: <strong>@Model.RecoveryLeft</strong>@(Model.RecoveryLeft <= 3 ? " - make new ones soon." : ".")
+    </p>
+
+    <div class="row g-4">
+        <div class="col-md-6">
+            <h6>New recovery codes</h6>
+            <p class="small text-muted">The old ones stop working.</p>
+            <form method="post" asp-page-handler="NewRecovery" class="row g-2" autocomplete="off">
+                <div class="col-auto"><input name="code" class="form-control" placeholder="code from the app" required /></div>
+                <div class="col-auto"><button type="submit" class="btn btn-outline-primary">Make new codes</button></div>
+            </form>
+        </div>
+        <div class="col-md-6">
+            <h6>Turn off</h6>
+            <p class="small text-muted">Needs the dashboard password and a code from the app.</p>
+            <form method="post" asp-page-handler="Disable" class="row g-2" autocomplete="off"
+                  onsubmit="return confirm('Turn two-step sign-in off? Only the password will protect the dashboard.');">
+                <div class="col-auto"><input name="password" type="password" class="form-control" placeholder="password" autocomplete="current-password" required /></div>
+                <div class="col-auto"><input name="code" class="form-control" placeholder="code from the app" required /></div>
+                <div class="col-auto"><button type="submit" class="btn btn-outline-danger">Turn off</button></div>
+            </form>
+        </div>
+    </div>
+}
+
+<p class="small text-muted mt-3">
+    Lost both the phone and the recovery codes? On the server, as administrator, run
+    <code>C:\RdpMonitor.Server\RdpMonitorServer.exe --reset-two-step</code> - it turns two-step sign-in off; then sign in with the password and set it up again.
+</p>
+
+<h4 class="mt-5">Sessions</h4>
+<p class="text-muted">
+    A sign-in lasts 8 hours without use and at most @((int)RdpMonitor.Server.Services.SessionStamp.MaxAge.TotalHours) hours in total. <em>Sign out</em> ends the sign-in in
+    <strong>every</strong> browser. Turning two-step sign-in on or off, or changing the admin password in appsettings.json, also ends all sign-ins.
+</p>
+<form method="post" asp-page-handler="SignOutEverywhere">
+    <button type="submit" class="btn btn-outline-warning">Sign out all other browsers</button>
+</form>

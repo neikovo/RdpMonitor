@@ -37,17 +37,28 @@ builder.Services.AddRateLimiter(options =>
     options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
     {
         var ip = ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-        var path = ctx.Request.Path.Value ?? "";
         var isPost = HttpMethods.IsPost(ctx.Request.Method);
         var handler = ctx.Request.Query["handler"].ToString();
+
+        // Decide by WHAT the request reaches (the matched page or API route), not by the raw address text:
+        // "/Login/", "/LOGIN" or "/api/agents/register/" reach the same code and must share the same limit
+        // (finding 1 of the 1.3.1 audit). The limiter runs after routing, so the endpoint is known here.
+        var endpoint = ctx.GetEndpoint();
+        var target = endpoint?.Metadata.GetMetadata<Microsoft.AspNetCore.Mvc.RazorPages.PageActionDescriptor>()?.ViewEnginePath
+                     ?? (endpoint as RouteEndpoint)?.RoutePattern.RawText
+                     ?? ctx.Request.Path.Value ?? "";
+        target = "/" + target.Trim('/');
 
         static FixedWindowRateLimiterOptions PerMinute(int permits) =>
             new() { PermitLimit = permits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 };
 
-        if (isPost && path.Equals("/Login", StringComparison.OrdinalIgnoreCase))
+        if (isPost && target.Equals("/Login", StringComparison.OrdinalIgnoreCase))
             return RateLimitPartition.GetFixedWindowLimiter("login:" + ip, _ => PerMinute(10));
 
-        if (isPost && path.Equals("/api/agents/register", StringComparison.OrdinalIgnoreCase))
+        if (isPost && target.Equals("/LoginCode", StringComparison.OrdinalIgnoreCase))
+            return RateLimitPartition.GetFixedWindowLimiter("logincode:" + ip, _ => PerMinute(10));
+
+        if (isPost && target.Equals("/api/agents/register", StringComparison.OrdinalIgnoreCase))
             return RateLimitPartition.GetFixedWindowLimiter("enroll:" + ip, _ => PerMinute(30));
 
         if (isPost && handler.Equals("ClearEvents", StringComparison.OrdinalIgnoreCase))
@@ -86,6 +97,8 @@ builder.Services.AddHostedService<RetentionService>();
 builder.Services.AddScoped<AlertService>();
 builder.Services.AddSingleton<EmailService>();
 builder.Services.AddSingleton<TelegramService>();
+builder.Services.AddSingleton<SessionStamp>();
+builder.Services.AddSingleton<PendingSignIn>();
 builder.Services.AddSingleton<NotificationQueue>();
 builder.Services.AddHostedService<NotificationDispatcher>();
 
@@ -93,6 +106,7 @@ builder.Services.AddRazorPages(options =>
 {
     options.Conventions.AuthorizeFolder("/");
     options.Conventions.AllowAnonymousToPage("/Login");
+    options.Conventions.AllowAnonymousToPage("/LoginCode");
 });
 
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -105,6 +119,9 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         options.Cookie.HttpOnly = true;
         options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
         options.Cookie.SameSite = SameSiteMode.Strict;
+        // every request: the cookie must still match the current session stamp (sign-out, two-step change,
+        // "sign out everywhere" or a new password end it) and be younger than SessionStamp.MaxAge
+        options.Events.OnValidatePrincipal = ctx => ctx.HttpContext.RequestServices.GetRequiredService<SessionStamp>().ValidateAsync(ctx);
     });
 builder.Services.AddAuthorization();
 
@@ -119,6 +136,20 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     db.Database.Migrate();
+}
+
+// Emergency: the admin lost the phone AND the recovery codes. Run once on the server, as administrator:
+//   C:\RdpMonitor.Server\RdpMonitorServer.exe --reset-two-step
+// It turns two-step sign-in off and ends all sessions; sign in with the password and set it up again.
+if (args.Any(a => a.Equals("--reset-two-step", StringComparison.OrdinalIgnoreCase)))
+{
+    using var scope = app.Services.CreateScope();
+    await TwoStepStore.DisableAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>(), CancellationToken.None);
+    app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Startup")
+        .LogWarning("SECURITY: two-step sign-in was turned off with --reset-two-step; all dashboard sessions were ended.");
+    Console.WriteLine("Two-step sign-in is now OFF and all sessions were ended (a running service notices within 15 seconds).");
+    Console.WriteLine("Sign in to the dashboard with the password and set it up again under Security.");
+    return;
 }
 
 // The database holds every recorded event: keep it away from ordinary local users.
@@ -165,10 +196,11 @@ app.Use(async (ctx, next) =>
     await next();
 });
 
-app.UseRateLimiter();
 app.UseStaticFiles();
 
 app.UseRouting();
+// after routing: the limiter needs to know which page / API route the request reaches
+app.UseRateLimiter();
 
 app.UseAuthentication();
 app.UseAuthorization();

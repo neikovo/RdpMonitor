@@ -31,6 +31,9 @@
                         <li class="nav-item">
                             <a class="nav-link text-dark" asp-area="" asp-page="/Settings">Settings</a>
                         </li>
+                        <li class="nav-item">
+                            <a class="nav-link text-dark" asp-area="" asp-page="/Security">Security</a>
+                        </li>
                     </ul>
                     @if (User.Identity?.IsAuthenticated == true)
                     {
@@ -39,7 +42,9 @@
                                 <span class="nav-link text-muted">@User.Identity.Name</span>
                             </li>
                             <li class="nav-item">
-                                <a class="nav-link text-dark" asp-area="" asp-page="/Logout">Sign out</a>
+                                <form method="post" asp-page="/Logout" class="d-inline">
+                                    <button type="submit" class="nav-link btn btn-link text-dark">Sign out</button>
+                                </form>
                             </li>
                         </ul>
                     }

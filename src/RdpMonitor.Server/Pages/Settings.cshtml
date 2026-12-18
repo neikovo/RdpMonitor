@@ -18,7 +18,7 @@
 }
 
 <h4>Alert priority by event type</h4>
-<p class="text-muted">Here you set the priority of each event type and whether it sends an e-mail. An event sends an e-mail only if it is enabled here <em>and</em> its priority is equal to or above the global threshold (see appsettings.json → Alerts:MinSeverityToEmail). What goes to Telegram is chosen below, in <a href="#telegram-rules">Telegram: which events from which servers</a>. Each channel sends at most @NotificationDispatcher.PerMinute single alerts per minute; above that you get one summary per minute.</p>
+<p class="text-muted">Here you set the priority of each event type and whether it sends an e-mail. An event sends an e-mail only if it is enabled here <em>and</em> its priority is equal to or above the global threshold (see appsettings.json → Alerts:MinSeverityToEmail). What goes to Telegram is chosen below, in <a href="#telegram-rules">Telegram: which events from which servers</a>. Repeated alerts (same event, server and source address within a minute) are sent once and then counted into one summary per minute, with the user names that were tried; each event type sends at most @AlertThrottle.PerTypePerMinute different alerts per minute, so a flood of one type never holds back another.</p>
 <table class="table table-sm align-middle">
     <thead>
         <tr>

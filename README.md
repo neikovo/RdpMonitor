@@ -14,8 +14,9 @@ An agent/server system that monitors RDP sessions and suspicious processes on Wi
 - RDP logon, logoff, disconnect, reconnect and **failed logons** (with and without NLA), with source IP
 - **Suspicious process** audit: configurable list of programs and command-line regex patterns; each record shows the program, command line, why it was flagged, the parent process, PID and privileges
 - Priority per event type, global e-mail threshold, per-agent mute, multiple recipients
+- **Two-step sign-in** for the dashboard with an authenticator app (Google/Microsoft Authenticator), recovery codes, and sign-out that ends every session
 - **Telegram alerts** (optional): to a person or a group, set up from the dashboard in a few clicks; you choose **which events from which servers** go to Telegram
-- Alerts are sent in the background with a per-minute limit and a summary, so a mail server outage or a password-guessing flood never stops event storage or buries your inbox
+- Alerts are sent in the background; repeated alerts are grouped into one summary per minute and a flood of one event type never holds back another, so a mail server outage or a password-guessing attack never stops event storage, buries your inbox or hides the logon that follows
 - **Ignored source addresses** (an IP or a CIDR network, e.g. your admin jump server): events from them are not recorded; failed logons are still reported unless you say otherwise
 - **Export** the events (with the current filters) to CSV
 - **Automatic cleanup** of old events (7 days by default; set in the dashboard, 0 = keep forever)

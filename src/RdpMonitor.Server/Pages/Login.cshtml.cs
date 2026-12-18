@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Options;
+using RdpMonitor.Server.Data;
 using RdpMonitor.Server.Services;
 
 namespace RdpMonitor.Server.Pages;
@@ -14,11 +15,17 @@ public class LoginModel : PageModel
 {
     private readonly AdminOptions _admin;
     private readonly ILogger<LoginModel> _logger;
+    private readonly AppDbContext _db;
+    private readonly SessionStamp _stamp;
+    private readonly PendingSignIn _pending;
 
-    public LoginModel(IOptions<AdminOptions> admin, ILogger<LoginModel> logger)
+    public LoginModel(IOptions<AdminOptions> admin, ILogger<LoginModel> logger, AppDbContext db, SessionStamp stamp, PendingSignIn pending)
     {
         _admin = admin.Value;
         _logger = logger;
+        _db = db;
+        _stamp = stamp;
+        _pending = pending;
     }
 
     [BindProperty]
@@ -54,12 +61,18 @@ public class LoginModel : PageModel
         var passOk = SecretCompare.Matches(Password, _admin.Password);
         if (userOk && passOk)
         {
-            var claims = new List<Claim> { new(ClaimTypes.Name, _admin.Username) };
-            var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
-            await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity),
+            if (await TwoStepStore.IsEnabledAsync(_db, HttpContext.RequestAborted))
+            {
+                // password is right; the code from the phone is asked on the next page
+                _pending.Start(HttpContext);
+                _logger.LogInformation("Dashboard password accepted from {Ip}; waiting for the two-step code", ip);
+                return RedirectToPage("/LoginCode", new { returnUrl });
+            }
+
+            await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, await _stamp.PrincipalAsync(HttpContext.RequestAborted),
                 new AuthenticationProperties { IsPersistent = false });
 
-            _logger.LogInformation("Dashboard sign-in succeeded from {Ip}", ip);
+            _logger.LogInformation("Dashboard sign-in succeeded from {Ip} (two-step sign-in is off)", ip);
 
             if (!string.IsNullOrEmpty(returnUrl) && Url.IsLocalUrl(returnUrl))
                 return LocalRedirect(returnUrl);

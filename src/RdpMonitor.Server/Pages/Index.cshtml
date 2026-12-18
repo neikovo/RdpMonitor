@@ -15,6 +15,11 @@
     <div class="alert alert-danger py-2">@Model.Error</div>
 }
 
+@if (Model.TwoStepOff)
+{
+    <div class="alert alert-warning py-2">Two-step sign-in is off: the dashboard is protected only by the password. <a href="/Security">Set it up</a> (takes a minute, needs an authenticator app on your phone).</div>
+}
+
 @if (Model.Agents.Count == 0)
 {
     <div class="alert alert-info">No agents registered yet. Install an agent on a server and it will appear here automatically.</div>

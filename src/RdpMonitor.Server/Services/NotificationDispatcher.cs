@@ -45,13 +45,15 @@ public class NotificationQueue
 }
 
 /// <summary>
-/// Sends the queued alerts: one worker for e-mail and one for Telegram, independent of each other. Each channel sends
-/// at most <see cref="PerMinute"/> single alerts per minute; the rest are counted and one summary message per minute
-/// says how many were held back and from where (so a password-guessing flood does not bury the inbox or the phone).
+/// Sends the queued alerts: one worker for e-mail and one for Telegram, independent of each other.
+/// Flood handling (see <see cref="AlertThrottle"/>): within one minute only the FIRST alert of each group
+/// (same event type + server + source address) is sent on its own; repeats are counted into one summary per minute.
+/// Each event type also has its own budget of <see cref="AlertThrottle.PerTypePerMinute"/> single alerts per minute,
+/// so a flood of one type (e.g. failed logons from many addresses) can never hold back another type
+/// (e.g. the successful logon that follows).
 /// </summary>
 public class NotificationDispatcher : BackgroundService
 {
-    public const int PerMinute = 20;
     private static readonly TimeSpan EmailTimeout = TimeSpan.FromSeconds(30);
 
     private readonly NotificationQueue _queue;
@@ -59,14 +61,6 @@ public class NotificationDispatcher : BackgroundService
     private readonly EmailService _email;
     private readonly TelegramService _telegram;
     private readonly ILogger<NotificationDispatcher> _logger;
-
-    private sealed class Window
-    {
-        public DateTime Start = DateTime.UtcNow;
-        public int Sent;
-        public int Held;
-        public readonly Dictionary<string, int> HeldByKind = new();
-    }
 
     public NotificationDispatcher(NotificationQueue queue, IServiceScopeFactory scopes, EmailService email,
         TelegramService telegram, ILogger<NotificationDispatcher> logger)
@@ -88,7 +82,7 @@ public class NotificationDispatcher : BackgroundService
         CancellationToken ct)
     {
         await Task.Yield();
-        var window = new Window();
+        var window = new AlertThrottle();
         Task<bool>? waiting = null;
 
         while (!ct.IsCancellationRequested)
@@ -119,7 +113,7 @@ public class NotificationDispatcher : BackgroundService
         }
     }
 
-    private async Task HandleAsync(string name, int eventId, Window window,
+    private async Task HandleAsync(string name, int eventId, AlertThrottle window,
         Func<AppDbContext, EventEntity, CancellationToken, Task> send, CancellationToken ct)
     {
         try
@@ -129,17 +123,8 @@ public class NotificationDispatcher : BackgroundService
             var evt = await db.Events.AsNoTracking().Include(e => e.Agent).FirstOrDefaultAsync(e => e.Id == eventId, ct);
             if (evt?.Agent is null) return; // deleted meanwhile
 
-            if (window.Sent < PerMinute)
-            {
-                window.Sent++;
+            if (window.ShouldSendNow(evt, evt.Agent.Hostname))
                 await send(db, evt, ct);
-            }
-            else
-            {
-                var kind = $"{evt.EventType} on {evt.Agent.Hostname}";
-                window.Held++;
-                window.HeldByKind[kind] = window.HeldByKind.GetValueOrDefault(kind) + 1;
-            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
@@ -186,27 +171,103 @@ public class NotificationDispatcher : BackgroundService
         if (!r.Ok) _logger.LogError("Could not send the Telegram alert summary: {Error}", r.Error);
     }
 
-    private async Task SummaryIfDueAsync(string name, Window w, Func<string, CancellationToken, Task> sendSummary, CancellationToken ct)
+    private async Task SummaryIfDueAsync(string name, AlertThrottle w, Func<string, CancellationToken, Task> sendSummary, CancellationToken ct)
     {
-        if (DateTime.UtcNow - w.Start < TimeSpan.FromMinutes(1)) return;
-
-        string? text = null;
-        if (w.Held > 0)
-        {
-            var top = w.HeldByKind.OrderByDescending(kv => kv.Value).Take(10).Select(kv => $"  {kv.Value} x {kv.Key}");
-            text = $"RDP Monitor: {w.Held} more alert(s) in the last minute were not sent one by one (limit {PerMinute} per minute).\n"
-                 + string.Join("\n", top)
-                 + "\nAll of them are stored - see the Events page of the dashboard.";
-        }
-
-        w.Start = DateTime.UtcNow;
-        w.Sent = 0;
-        w.Held = 0;
-        w.HeldByKind.Clear();
-
+        var text = w.TakeSummaryIfDue(DateTime.UtcNow);
         if (text is null) return;
         try { await sendSummary(text, ct); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex) { _logger.LogError(ex, "Could not send the {Channel} alert summary", name); }
+    }
+}
+
+/// <summary>
+/// Decides, per channel and per one-minute window, which alerts are sent one by one and which go into the summary.
+/// Pure logic (no I/O) so it is easy to reason about:
+/// - group = event type + server + source address (events without an address, e.g. processes: + user + program);
+/// - the first alert of a group in the window is sent; repeats are counted (with the user names tried);
+/// - each event type may send at most <see cref="PerTypePerMinute"/> groups one by one per window; further new
+///   groups of that type are counted too. Other event types are not affected.
+/// </summary>
+public class AlertThrottle
+{
+    public const int PerTypePerMinute = 20;
+    private const int MaxUsersShown = 5;
+    private const int MaxGroupsShown = 15;
+
+    private sealed class Group
+    {
+        public required string Text;
+        public int Count;
+        public readonly HashSet<string> Users = new(StringComparer.OrdinalIgnoreCase);
+        public int MoreUsers;
+    }
+
+    private DateTime _start;
+    private readonly HashSet<string> _sentGroups = new();
+    private readonly Dictionary<RdpMonitor.Shared.RdpEventType, int> _sentPerType = new();
+    private readonly Dictionary<string, Group> _held = new();
+
+    public AlertThrottle(DateTime? start = null) => _start = start ?? DateTime.UtcNow;
+
+    public bool ShouldSendNow(EventEntity evt, string hostname)
+    {
+        var key = GroupKey(evt, hostname);
+        if (!_sentGroups.Contains(key) && _sentPerType.GetValueOrDefault(evt.EventType) < PerTypePerMinute)
+        {
+            _sentGroups.Add(key);
+            _sentPerType[evt.EventType] = _sentPerType.GetValueOrDefault(evt.EventType) + 1;
+            return true;
+        }
+
+        if (!_held.TryGetValue(key, out var g))
+        {
+            var from = string.IsNullOrEmpty(evt.SourceIp) ? "" : $" from {evt.SourceIp}";
+            g = _held[key] = new Group { Text = $"{evt.EventType} on {hostname}{from}" };
+        }
+        g.Count++;
+        if (!string.IsNullOrEmpty(evt.Username))
+        {
+            if (g.Users.Count < MaxUsersShown) g.Users.Add(evt.Username);
+            else if (!g.Users.Contains(evt.Username)) g.MoreUsers++;
+        }
+        return false;
+    }
+
+    /// <summary>When the minute is over: the summary text (null if nothing was held back) and a fresh window.</summary>
+    public string? TakeSummaryIfDue(DateTime now)
+    {
+        if (now - _start < TimeSpan.FromMinutes(1)) return null;
+
+        string? text = null;
+        if (_held.Count > 0)
+        {
+            var total = _held.Values.Sum(g => g.Count);
+            var lines = _held.Values.OrderByDescending(g => g.Count).Take(MaxGroupsShown).Select(g =>
+            {
+                var users = g.Users.Count == 0 ? "" : " - users: " + string.Join(", ", g.Users) + (g.MoreUsers > 0 ? $" and {g.MoreUsers} more" : "");
+                return $"  {g.Count} x {g.Text}{users}";
+            }).ToList();
+            if (_held.Count > MaxGroupsShown) lines.Add($"  ... and {_held.Count - MaxGroupsShown} more group(s)");
+
+            text = $"RDP Monitor: {total} repeated alert(s) in the last minute were not sent one by one:\n"
+                 + string.Join("\n", lines)
+                 + "\nAll of them are stored - see the Events page of the dashboard.";
+        }
+
+        _start = now;
+        _sentGroups.Clear();
+        _sentPerType.Clear();
+        _held.Clear();
+        return text;
+    }
+
+    private static string GroupKey(EventEntity evt, string hostname)
+    {
+        if (!string.IsNullOrEmpty(evt.SourceIp))
+            return $"{(int)evt.EventType}|{hostname}|{evt.SourceIp}";
+        // no address (process / file events): different users or programs are different alerts
+        var program = evt.Details is null ? "" : evt.Details.Split('\n', 2)[0].Split(';', 2)[0];
+        return $"{(int)evt.EventType}|{hostname}|-|{evt.Username}|{program}";
     }
 }
