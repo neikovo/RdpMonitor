@@ -110,3 +110,25 @@ else
 <form method="post" asp-page-handler="SignOutEverywhere">
     <button type="submit" class="btn btn-outline-warning">Sign out all other browsers</button>
 </form>
+
+<h4 class="mt-5" id="changes">Change log</h4>
+<p class="text-muted">
+    Every change to the settings made in the dashboard (and the <code>--reset-two-step</code> command). Changes are also written to the Windows
+    event log and, within about 30 seconds, reported to the e-mail recipients and the Telegram chat. The last @RdpMonitor.Server.Services.ChangeLog.Keep changes are kept.
+</p>
+@if (Model.Changes.Count == 0)
+{
+    <p class="text-muted"><em>No changes recorded yet.</em></p>
+}
+else
+{
+    <table class="table table-sm">
+        <thead><tr><th style="width:12rem">Time</th><th style="width:10rem">From</th><th>Change</th></tr></thead>
+        <tbody>
+        @foreach (var c in Model.Changes)
+        {
+            <tr><td>@c.At.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</td><td>@(c.Ip ?? "server console")</td><td>@c.Text</td></tr>
+        }
+        </tbody>
+    </table>
+}

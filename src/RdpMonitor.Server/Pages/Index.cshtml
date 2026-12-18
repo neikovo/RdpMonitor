@@ -15,6 +15,18 @@
     <div class="alert alert-danger py-2">@Model.Error</div>
 }
 
+@foreach (var (name, st) in new[] { ("E-mail", Model.Delivery.Email), ("Telegram", Model.Delivery.Telegram) })
+{
+    if (st.IsFailing)
+    {
+        <div class="alert alert-danger py-2">
+            <strong>@name alerts are not getting through</strong> (last failure @st.LastFailure?.ToString("yyyy-MM-dd HH:mm:ss")): @st.LastError.
+            @if (st.WaitingForRetry > 0) { <text>@st.WaitingForRetry alert(s) will be tried again (after 1, 5 and 15 minutes).</text> }
+            @if (st.GivenUp > 0) { <text>@st.GivenUp alert(s) could not be sent and were given up - see the Events page.</text> }
+        </div>
+    }
+}
+
 @if (Model.TwoStepOff)
 {
     <div class="alert alert-warning py-2">Two-step sign-in is off: the dashboard is protected only by the password. <a href="/Security">Set it up</a> (takes a minute, needs an authenticator app on your phone).</div>

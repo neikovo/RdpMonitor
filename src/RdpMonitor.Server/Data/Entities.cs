@@ -37,6 +37,9 @@ public class EventEntity
     public AlertSeverity Severity { get; set; }
     public bool EmailSent { get; set; }
     public bool TelegramSent { get; set; }
+    /// <summary>An alert still has to be sent (survives a restart; cleared when sent, summarized or given up).</summary>
+    public bool EmailPending { get; set; }
+    public bool TelegramPending { get; set; }
 
     public DateTimeOffset Timestamp { get; set; }
     public DateTimeOffset ReceivedAt { get; set; }
@@ -96,4 +99,13 @@ public class TelegramRule
     public AgentEntity? Agent { get; set; }
     public RdpEventType? EventType { get; set; }
     public bool Enabled { get; set; } = true;
+}
+
+/// <summary>One change to the settings made in the dashboard (who could weaken the monitoring, and when).</summary>
+public class ChangeLogEntry
+{
+    public int Id { get; set; }
+    public DateTimeOffset At { get; set; }
+    public string? Ip { get; set; }
+    public string Text { get; set; } = "";
 }

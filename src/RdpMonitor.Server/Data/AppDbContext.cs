@@ -15,6 +15,7 @@ public class AppDbContext : DbContext
     public DbSet<IgnoredSource> IgnoredSources => Set<IgnoredSource>();
     public DbSet<AppSetting> AppSettings => Set<AppSetting>();
     public DbSet<TelegramRule> TelegramRules => Set<TelegramRule>();
+    public DbSet<ChangeLogEntry> ChangeLog => Set<ChangeLogEntry>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -38,6 +39,12 @@ public class AppDbContext : DbContext
             e.HasIndex(ev => ev.AgentId);
             e.Property(ev => ev.Timestamp).HasConversion(dateTimeOffsetConverter);
             e.Property(ev => ev.ReceivedAt).HasConversion(dateTimeOffsetConverter);
+        });
+
+        modelBuilder.Entity<ChangeLogEntry>(e =>
+        {
+            e.Property(c => c.At).HasConversion(dateTimeOffsetConverter);
+            e.HasIndex(c => c.At);
         });
 
         // rules for a server are removed together with the server (agent)

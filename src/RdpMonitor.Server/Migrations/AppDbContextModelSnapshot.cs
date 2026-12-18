@@ -77,6 +77,29 @@ namespace RdpMonitor.Server.Migrations
                         });
                 });
 
+            modelBuilder.Entity("RdpMonitor.Server.Data.ChangeLogEntry", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("At")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Ip")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("At");
+
+                    b.ToTable("ChangeLog");
+                });
+
             modelBuilder.Entity("RdpMonitor.Server.Data.EventEntity", b =>
                 {
                     b.Property<int>("Id")
@@ -88,6 +111,9 @@ namespace RdpMonitor.Server.Migrations
 
                     b.Property<string>("Details")
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("EmailPending")
+                        .HasColumnType("INTEGER");
 
                     b.Property<bool>("EmailSent")
                         .HasColumnType("INTEGER");
@@ -106,6 +132,9 @@ namespace RdpMonitor.Server.Migrations
 
                     b.Property<string>("SourceIp")
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("TelegramPending")
+                        .HasColumnType("INTEGER");
 
                     b.Property<bool>("TelegramSent")
                         .HasColumnType("INTEGER");

@@ -118,7 +118,8 @@ public static class AgentEndpoints
             foreach (var s in await db.IgnoredSources.AsNoTracking().Where(s => s.Enabled).ToListAsync(ct))
             {
                 var rule = IpFilter.ParseRule(s.Address, out _);
-                if (rule is not null) ignoreRules.Add((rule, s.IgnoreFailedLogons));
+                // a rule wider than allowed (made before 1.7.0, e.g. 0.0.0.0/0) is not applied: it would hide attacks
+                if (rule is not null && !IpFilter.IsTooBroad(rule)) ignoreRules.Add((rule, s.IgnoreFailedLogons));
             }
             var ignored = 0;
             var policy = await alertService.LoadPolicyAsync(agent.Id, ct);
@@ -150,6 +151,8 @@ public static class AgentEndpoints
                 };
                 // priority is decided before saving, so a stored event always has its real priority
                 var (email, telegram) = AlertService.Decide(entity, agent, policy);
+                entity.EmailPending = email;
+                entity.TelegramPending = telegram;
                 db.Events.Add(entity);
                 if (email || telegram) toNotify.Add((entity, email, telegram));
             }

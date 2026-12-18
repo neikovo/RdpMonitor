@@ -85,8 +85,22 @@ public class TelegramService
     public TelegramService(ILogger<TelegramService> logger, IConfiguration config)
     {
         _logger = logger;
-        // Only for testing against a local stand-in for Telegram; normal installs never set it.
-        _apiBase = (config["Telegram:ApiBaseUrl"] ?? "https://api.telegram.org").TrimEnd('/');
+        // Only for testing against a local stand-in for Telegram on this computer; normal installs never set it.
+        // Any other address is ignored, so a changed setting cannot send the bot token elsewhere (finding N7).
+        _apiBase = "https://api.telegram.org";
+        var testBase = config["Telegram:ApiBaseUrl"];
+        if (!string.IsNullOrWhiteSpace(testBase))
+        {
+            if (Uri.TryCreate(testBase, UriKind.Absolute, out var u) && u.IsLoopback && (u.Scheme == "http" || u.Scheme == "https"))
+            {
+                _apiBase = testBase.TrimEnd('/');
+                logger.LogWarning("TEST SETTING: Telegram messages go to {Url} instead of Telegram (Telegram:ApiBaseUrl)", _apiBase);
+            }
+            else
+            {
+                logger.LogWarning("Telegram:ApiBaseUrl is ignored: only an address on this computer is allowed (testing only)");
+            }
+        }
     }
 
     public record CallResult(bool Ok, string? Error, JsonElement Result, int RetryAfterSeconds = 0);

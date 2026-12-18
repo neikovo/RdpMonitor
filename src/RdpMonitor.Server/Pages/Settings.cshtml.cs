@@ -12,12 +12,14 @@ public class SettingsModel : PageModel
     private readonly AppDbContext _db;
     private readonly ILogger<SettingsModel> _logger;
     private readonly TelegramService _telegram;
+    private readonly ChangeLog _changes;
 
-    public SettingsModel(AppDbContext db, ILogger<SettingsModel> logger, TelegramService telegram)
+    public SettingsModel(AppDbContext db, ILogger<SettingsModel> logger, TelegramService telegram, ChangeLog changes)
     {
         _db = db;
         _logger = logger;
         _telegram = telegram;
+        _changes = changes;
     }
 
     public TelegramSettings Telegram { get; set; } = new();
@@ -104,6 +106,7 @@ public class SettingsModel : PageModel
         }
 
         await RetentionService.SetDaysAsync(_db, days, HttpContext.RequestAborted);
+        await _changes.RecordAsync(days == 0 ? "Event retention set to: keep forever" : $"Event retention set to {days} day(s)");
         _logger.LogWarning("Event retention was set to {Days} day(s) from the dashboard by {Ip}", days, HttpContext.Connection.RemoteIpAddress);
         Message = days == 0
             ? "Events are now kept forever."
@@ -121,6 +124,7 @@ public class SettingsModel : PageModel
         }
 
         var removed = await RetentionService.PurgeAsync(_db, _logger, HttpContext.RequestAborted);
+        await _changes.RecordAsync($"\"Clean up now\": {removed} event(s) older than {days} day(s) deleted");
         Message = $"Deleted {removed} event(s) older than {days} day(s).";
         return RedirectToPage();
     }
@@ -131,6 +135,13 @@ public class SettingsModel : PageModel
         if (rule is null)
         {
             Error = error;
+            return RedirectToPage();
+        }
+
+        if (IpFilter.IsTooBroad(rule))
+        {
+            Error = $"{rule} is too wide: it would hide attacks from a large part of the network. At most a /{IpFilter.MinPrefixV4} network "
+                  + $"(65,536 addresses) for IPv4 or /{IpFilter.MinPrefixV6} for IPv6 can be ignored. Nothing was added.";
             return RedirectToPage();
         }
 
@@ -149,6 +160,7 @@ public class SettingsModel : PageModel
             Enabled = true,
         });
         await _db.SaveChangesAsync();
+        await _changes.RecordAsync($"Ignored source address added: {normalized}" + (NewIgnoreFailedLogons ? " (also failed logons)" : " (failed logons still recorded)"));
         Message = $"Events from {normalized} will no longer be recorded.";
         return RedirectToPage();
     }
@@ -160,6 +172,7 @@ public class SettingsModel : PageModel
         {
             s.Enabled = !s.Enabled;
             await _db.SaveChangesAsync();
+            await _changes.RecordAsync($"Ignored source address {s.Address} {(s.Enabled ? "activated (its events are no longer recorded)" : "deactivated")}");
         }
         return RedirectToPage();
     }
@@ -171,6 +184,7 @@ public class SettingsModel : PageModel
         {
             _db.IgnoredSources.Remove(s);
             await _db.SaveChangesAsync();
+            await _changes.RecordAsync($"Ignored source address {s.Address} removed");
         }
         return RedirectToPage();
     }
@@ -178,11 +192,14 @@ public class SettingsModel : PageModel
     public async Task<IActionResult> OnPostUpdateTypeAsync(RdpEventType eventType, AlertSeverity severity, bool emailEnabled)
     {
         var setting = await _db.EventTypeSettings.FindAsync(eventType);
-        if (setting is not null)
+        if (setting is not null && Enum.IsDefined(severity))
         {
+            var before = $"{setting.Severity}, e-mail {(setting.EmailEnabled ? "on" : "off")}";
             setting.Severity = severity;
             setting.EmailEnabled = emailEnabled;
             await _db.SaveChangesAsync();
+            var after = $"{setting.Severity}, e-mail {(setting.EmailEnabled ? "on" : "off")}";
+            if (before != after) await _changes.RecordAsync($"Event type {eventType}: {before} -> {after}");
         }
         return RedirectToPage();
     }
@@ -198,6 +215,7 @@ public class SettingsModel : PageModel
             }
             _db.Recipients.Add(new Recipient { Email = NewRecipientEmail.Trim(), DisplayName = NewRecipientName, Enabled = true });
             await _db.SaveChangesAsync();
+            await _changes.RecordAsync($"E-mail recipient added: {NewRecipientEmail.Trim()}");
         }
         return RedirectToPage();
     }
@@ -209,6 +227,7 @@ public class SettingsModel : PageModel
         {
             r.Enabled = !r.Enabled;
             await _db.SaveChangesAsync();
+            await _changes.RecordAsync($"E-mail recipient {r.Email} {(r.Enabled ? "activated" : "deactivated")}");
         }
         return RedirectToPage();
     }
@@ -220,6 +239,7 @@ public class SettingsModel : PageModel
         {
             _db.Recipients.Remove(r);
             await _db.SaveChangesAsync();
+            await _changes.RecordAsync($"E-mail recipient {r.Email} removed");
         }
         return RedirectToPage();
     }
@@ -264,8 +284,8 @@ public class SettingsModel : PageModel
         s.Proxy = proxy;
         await s.SaveAsync(_db, ct);
 
-        _logger.LogWarning("Telegram settings were changed from the dashboard by {Ip} (enabled: {Enabled}, token changed: {TokenChanged})",
-            HttpContext.Connection.RemoteIpAddress, s.Enabled, newToken.Length > 0);
+        await _changes.RecordAsync($"Telegram settings saved: alerts {(s.Enabled ? "on" : "OFF")}, chat {(s.ChatId.Length == 0 ? "(none)" : s.ChatId)}"
+            + (newToken.Length > 0 ? $", new bot token ({s.BotName})" : "") + (s.Proxy.Length > 0 ? $", proxy {s.Proxy}" : ""));
 
         Message = !s.HasToken ? "Saved. Enter the bot token from @BotFather to finish."
             : s.ChatId.Length == 0 ? $"Saved. Bot {s.BotName} is set; now write to it in Telegram and press \"Find chat ID\"."
@@ -308,6 +328,7 @@ public class SettingsModel : PageModel
         }
         s.ChatId = chatId;
         await s.SaveAsync(_db, ct);
+        await _changes.RecordAsync($"Telegram chat set to {chatId}");
         Message = $"Chat {chatId} will receive the alerts." + (s.Enabled ? " Press \"Send test message\" to check." : " Tick \"Send alerts to Telegram\" and save to switch them on.");
         return RedirectToPage(null, null, "telegram");
     }
@@ -336,7 +357,7 @@ public class SettingsModel : PageModel
         s.BotName = "";
         s.Enabled = false;
         await s.SaveAsync(_db, ct);
-        _logger.LogWarning("Telegram bot token was removed from the dashboard by {Ip}", HttpContext.Connection.RemoteIpAddress);
+        await _changes.RecordAsync("Telegram bot token removed; Telegram alerts are OFF");
         Message = "Bot token removed; Telegram alerts are off.";
         return RedirectToPage(null, null, "telegram");
     }
@@ -346,6 +367,14 @@ public class SettingsModel : PageModel
     public async Task<IActionResult> OnPostAddTelegramRuleAsync()
     {
         var ct = HttpContext.RequestAborted;
+        // a value that was sent but could not be read must never become "all events" / "all servers" (finding N5)
+        var typeSent = !string.IsNullOrEmpty(Request.Form[nameof(NewRuleEventType)].ToString());
+        var agentSent = !string.IsNullOrEmpty(Request.Form[nameof(NewRuleAgentId)].ToString());
+        if ((typeSent && NewRuleEventType is null) || (agentSent && NewRuleAgentId is null))
+        {
+            Error = "Unknown server or event type. Nothing was added.";
+            return RedirectToPage(null, null, "telegram-rules");
+        }
         if (NewRuleEventType.HasValue && !Enum.IsDefined(NewRuleEventType.Value))
         {
             Error = "Unknown event type.";
@@ -373,28 +402,34 @@ public class SettingsModel : PageModel
 
         _db.TelegramRules.Add(new TelegramRule { AgentId = NewRuleAgentId, EventType = NewRuleEventType, Enabled = true });
         await _db.SaveChangesAsync(ct);
+        await _changes.RecordAsync($"Telegram rule added: {what} from {serverName}");
         Message = $"Telegram will now receive {what} from {serverName}.";
         return RedirectToPage(null, null, "telegram-rules");
     }
 
     public async Task<IActionResult> OnPostToggleTelegramRuleAsync(int id)
     {
-        var r = await _db.TelegramRules.FindAsync(id);
+        var r = await _db.TelegramRules.Include(x => x.Agent).FirstOrDefaultAsync(x => x.Id == id);
         if (r is not null)
         {
             r.Enabled = !r.Enabled;
             await _db.SaveChangesAsync();
+            await _changes.RecordAsync($"Telegram rule \"{RuleText(r)}\" {(r.Enabled ? "activated" : "deactivated")}");
         }
         return RedirectToPage(null, null, "telegram-rules");
     }
 
+    private static string RuleText(TelegramRule r) =>
+        $"{r.EventType?.ToString() ?? "all events"} from {r.Agent?.Hostname ?? "all servers"}";
+
     public async Task<IActionResult> OnPostDeleteTelegramRuleAsync(int id)
     {
-        var r = await _db.TelegramRules.FindAsync(id);
+        var r = await _db.TelegramRules.Include(x => x.Agent).FirstOrDefaultAsync(x => x.Id == id);
         if (r is not null)
         {
             _db.TelegramRules.Remove(r);
             await _db.SaveChangesAsync();
+            await _changes.RecordAsync($"Telegram rule \"{RuleText(r)}\" removed");
         }
         return RedirectToPage(null, null, "telegram-rules");
     }

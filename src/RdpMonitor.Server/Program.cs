@@ -9,18 +9,18 @@ using RdpMonitor.Shared;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// HTTPS: only TLS 1.2 and 1.3 (1.0/1.1 are broken and switched off; finding 9 of the 1.3.1 audit).
 // If the admin hasn't pointed Kestrel at a real certificate, fall back to a self-signed one
 // generated on first run, so HTTPS works without any manual setup.
-if (string.IsNullOrEmpty(builder.Configuration["Kestrel:Endpoints:Https:Certificate:Path"]))
+var useSelfSigned = string.IsNullOrEmpty(builder.Configuration["Kestrel:Endpoints:Https:Certificate:Path"]);
+builder.WebHost.ConfigureKestrel(options =>
 {
-    builder.WebHost.ConfigureKestrel(options =>
+    options.ConfigureHttpsDefaults(https =>
     {
-        options.ConfigureHttpsDefaults(https =>
-        {
-            https.ServerCertificate = CertificateHelper.EnsureSelfSignedCertificate();
-        });
+        https.SslProtocols = System.Security.Authentication.SslProtocols.Tls12 | System.Security.Authentication.SslProtocols.Tls13;
+        if (useSelfSigned) https.ServerCertificate = CertificateHelper.EnsureSelfSignedCertificate();
     });
-}
+});
 
 // Requests are small JSON/forms; refuse anything big before it is read into memory.
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 2 * 1024 * 1024);
@@ -98,6 +98,9 @@ builder.Services.AddScoped<AlertService>();
 builder.Services.AddSingleton<EmailService>();
 builder.Services.AddSingleton<TelegramService>();
 builder.Services.AddSingleton<SessionStamp>();
+builder.Services.AddSingleton<DeliveryStatus>();
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ChangeLog>();
 builder.Services.AddSingleton<PendingSignIn>();
 builder.Services.AddSingleton<NotificationQueue>();
 builder.Services.AddHostedService<NotificationDispatcher>();
@@ -144,7 +147,9 @@ using (var scope = app.Services.CreateScope())
 if (args.Any(a => a.Equals("--reset-two-step", StringComparison.OrdinalIgnoreCase)))
 {
     using var scope = app.Services.CreateScope();
-    await TwoStepStore.DisableAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>(), CancellationToken.None);
+    var resetDb = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    await TwoStepStore.DisableAsync(resetDb, CancellationToken.None);
+    await ChangeLog.AddAsync(resetDb, null, "Two-step sign-in turned OFF with the --reset-two-step command on the server");
     app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Startup")
         .LogWarning("SECURITY: two-step sign-in was turned off with --reset-two-step; all dashboard sessions were ended.");
     Console.WriteLine("Two-step sign-in is now OFF and all sessions were ended (a running service notices within 15 seconds).");

@@ -82,6 +82,13 @@ public static class IpFilter
         return Unmap(address);
     }
 
+    /// <summary>Widest networks that may be ignored: IPv4 /16 (65,536 addresses), IPv6 /48 (finding N2 of the 1.5.0 audit).</summary>
+    public const int MinPrefixV4 = 16;
+    public const int MinPrefixV6 = 48;
+
+    public static bool IsTooBroad(IpRule rule) =>
+        rule.PrefixLength < (rule.Network.AddressFamily == AddressFamily.InterNetwork ? MinPrefixV4 : MinPrefixV6);
+
     public static bool Matches(IpRule rule, string? sourceIp)
     {
         var address = ParseAddress(sourceIp);

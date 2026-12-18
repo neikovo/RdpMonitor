@@ -25,13 +25,18 @@ public class IndexModel : PageModel
     private readonly AppDbContext _db;
     private readonly AdminOptions _admin;
     private readonly ILogger<IndexModel> _logger;
+    private readonly ChangeLog _changes;
 
-    public IndexModel(AppDbContext db, IOptions<AdminOptions> admin, ILogger<IndexModel> logger)
+    public IndexModel(AppDbContext db, IOptions<AdminOptions> admin, ILogger<IndexModel> logger, ChangeLog changes, DeliveryStatus delivery)
     {
         _db = db;
         _admin = admin.Value;
         _logger = logger;
+        _changes = changes;
+        Delivery = delivery;
     }
+
+    public DeliveryStatus Delivery { get; }
 
     public List<AgentRow> Agents { get; set; } = new();
     public bool TwoStepOff { get; set; }
@@ -76,6 +81,7 @@ public class IndexModel : PageModel
         {
             agent.IsMuted = !agent.IsMuted;
             await _db.SaveChangesAsync();
+            await _changes.RecordAsync(agent.IsMuted ? $"Alerts for {agent.Hostname} MUTED (events are still recorded)" : $"Alerts for {agent.Hostname} unmuted");
         }
         return RedirectToPage();
     }
@@ -99,6 +105,7 @@ public class IndexModel : PageModel
         }
 
         var deleted = await _db.Events.Where(e => e.AgentId == id).ExecuteDeleteAsync();
+        await _changes.RecordAsync($"All {deleted} stored event(s) of {agent.Hostname} deleted");
         Message = $"Deleted {deleted} event(s) of {agent.Hostname}.";
         return RedirectToPage();
     }

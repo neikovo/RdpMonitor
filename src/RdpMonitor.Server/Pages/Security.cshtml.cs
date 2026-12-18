@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using QRCoder;
 using RdpMonitor.Server.Data;
@@ -18,14 +19,18 @@ public class SecurityModel : PageModel
     private readonly SessionStamp _stamp;
     private readonly AdminOptions _admin;
     private readonly ILogger<SecurityModel> _logger;
+    private readonly ChangeLog _changes;
 
-    public SecurityModel(AppDbContext db, SessionStamp stamp, IOptions<AdminOptions> admin, ILogger<SecurityModel> logger)
+    public SecurityModel(AppDbContext db, SessionStamp stamp, IOptions<AdminOptions> admin, ILogger<SecurityModel> logger, ChangeLog changes)
     {
         _db = db;
         _stamp = stamp;
         _admin = admin.Value;
         _logger = logger;
+        _changes = changes;
     }
+
+    public List<ChangeLogEntry> Changes { get; set; } = new();
 
     public bool Enabled { get; set; }
     public int RecoveryLeft { get; set; }
@@ -45,6 +50,7 @@ public class SecurityModel : PageModel
     private async Task LoadAsync()
     {
         Enabled = await TwoStepStore.IsEnabledAsync(_db, HttpContext.RequestAborted);
+        Changes = await _db.ChangeLog.AsNoTracking().OrderByDescending(c => c.Id).Take(200).ToListAsync(HttpContext.RequestAborted);
         RecoveryLeft = Enabled ? await TwoStepStore.RecoveryCodesLeftAsync(_db, HttpContext.RequestAborted) : 0;
     }
 
@@ -71,7 +77,7 @@ public class SecurityModel : PageModel
         }
 
         await RenewOwnSignInAsync();
-        _logger.LogWarning("SECURITY: two-step sign-in was turned ON from {Ip}; all other sessions were ended", HttpContext.Connection.RemoteIpAddress);
+        await _changes.RecordAsync("Two-step sign-in turned ON (all other sessions ended)");
         await LoadAsync();
         NewRecoveryCodes = codes;
         return Page();
@@ -88,7 +94,7 @@ public class SecurityModel : PageModel
             return Page();
         }
         NewRecoveryCodes = await TwoStepStore.NewRecoveryCodesAsync(_db, ct);
-        _logger.LogWarning("SECURITY: new two-step recovery codes were made from {Ip}", HttpContext.Connection.RemoteIpAddress);
+        await _changes.RecordAsync("New two-step recovery codes made (the old ones stopped working)");
         await LoadAsync();
         return Page();
     }
@@ -108,7 +114,7 @@ public class SecurityModel : PageModel
 
         await TwoStepStore.DisableAsync(_db, ct);
         await RenewOwnSignInAsync();
-        _logger.LogWarning("SECURITY: two-step sign-in was turned OFF from {Ip}", HttpContext.Connection.RemoteIpAddress);
+        await _changes.RecordAsync("Two-step sign-in turned OFF (all other sessions ended)");
         Message = "Two-step sign-in is off. All other sessions were ended.";
         return RedirectToPage();
     }
@@ -117,7 +123,7 @@ public class SecurityModel : PageModel
     {
         await TwoStepStore.RotateSessionStampAsync(_db, HttpContext.RequestAborted);
         await RenewOwnSignInAsync();
-        _logger.LogWarning("SECURITY: all other dashboard sessions were ended from {Ip}", HttpContext.Connection.RemoteIpAddress);
+        await _changes.RecordAsync("\"Sign out all other browsers\" used", notify: false);
         Message = "All other sessions (other browsers and computers) were ended. You stay signed in here.";
         return RedirectToPage();
     }

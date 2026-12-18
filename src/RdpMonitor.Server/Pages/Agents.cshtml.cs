@@ -8,10 +8,12 @@ namespace RdpMonitor.Server.Pages;
 public class AgentsModel : PageModel
 {
     private readonly AppDbContext _db;
+    private readonly RdpMonitor.Server.Services.ChangeLog _changes;
 
-    public AgentsModel(AppDbContext db)
+    public AgentsModel(AppDbContext db, RdpMonitor.Server.Services.ChangeLog changes)
     {
         _db = db;
+        _changes = changes;
     }
 
     public List<AgentEntity> Agents { get; set; } = new();
@@ -50,6 +52,7 @@ public class AgentsModel : PageModel
 
         _db.Agents.Remove(agent); // events are removed by cascade
         await _db.SaveChangesAsync();
+        await _changes.RecordAsync($"Agent {agent.Hostname} deleted with all of its events");
         Message = $"Agent {agent.Hostname} and all of its events were deleted. The agent itself is not uninstalled on that server.";
         return RedirectToPage();
     }

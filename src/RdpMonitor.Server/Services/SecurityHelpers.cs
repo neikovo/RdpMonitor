@@ -33,7 +33,7 @@ public static class InputSanitizer
         foreach (var ch in value)
         {
             if (sb.Length >= maxLength) break;
-            if (!char.IsControl(ch)) sb.Append(ch);
+            if (!char.IsControl(ch) && !IsInvisibleFormat(ch)) sb.Append(ch);
         }
         return sb.ToString().Trim();
     }
@@ -47,8 +47,17 @@ public static class InputSanitizer
         {
             if (sb.Length >= maxLength) break;
             if (ch == '\r') continue;
+            if (IsInvisibleFormat(ch)) continue;
             if (!char.IsControl(ch) || ch == '\n' || ch == '\t') sb.Append(ch);
         }
         return sb.ToString();
     }
+
+    /// <summary>
+    /// Invisible "format" characters (Unicode category Cf): right-to-left override U+202E and the other direction
+    /// marks, zero-width spaces and joiners, byte-order mark. They can make a user name or address look different
+    /// from what it is (e.g. "admin" shown for "nimda"), so they are removed (finding N6 of the 1.5.0 audit).
+    /// </summary>
+    public static bool IsInvisibleFormat(char ch) =>
+        System.Globalization.CharUnicodeInfo.GetUnicodeCategory(ch) == System.Globalization.UnicodeCategory.Format;
 }

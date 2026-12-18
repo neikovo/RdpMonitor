@@ -260,6 +260,8 @@
     that connects over RDP to the monitored servers. Enter a single address (<code>10.0.0.5</code>) or a whole network (<code>10.0.0.0/24</code>).
     Failed logons from an address are still reported unless you tick the box, so a trusted machine that starts guessing passwords does not stay hidden.
     The filter applies to new events only; process events have no source address and are never affected.
+    At most a /@RdpMonitor.Server.Services.IpFilter.MinPrefixV4 network (65,536 addresses) can be ignored, so a mistake such as <code>0.0.0.0/0</code> cannot hide everything.
+    Every change here is written to the change log (Security page) and reported to the alert recipients and the Telegram chat.
 </p>
 <table class="table table-sm align-middle">
     <thead>
@@ -275,7 +277,13 @@
         @foreach (var s in Model.IgnoredSources)
         {
             <tr>
-                <td><code>@s.Address</code></td>
+                <td><code>@s.Address</code>
+                    @{ var parsedRule = RdpMonitor.Server.Services.IpFilter.ParseRule(s.Address, out _); }
+                    @if (parsedRule is not null && RdpMonitor.Server.Services.IpFilter.IsTooBroad(parsedRule))
+                    {
+                        <span class="badge bg-danger">too wide - not applied</span>
+                    }
+                </td>
                 <td>@s.Note</td>
                 <td>@(s.IgnoreFailedLogons ? "Yes" : "No")</td>
                 <td>@(s.Enabled ? "Yes" : "No")</td>
