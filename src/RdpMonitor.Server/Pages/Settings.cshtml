@@ -18,14 +18,13 @@
 }
 
 <h4>Alert priority by event type</h4>
-<p class="text-muted">Here you set the priority of each event type and whether it sends an e-mail and a Telegram message. An event sends an e-mail only if it is enabled here <em>and</em> its priority is equal to or above the global threshold (see appsettings.json → Alerts:MinSeverityToEmail). For Telegram the threshold is set below, in <a href="#telegram">Telegram alerts</a>, and each agent can be switched on or off for Telegram on the Dashboard. Each channel sends at most @NotificationDispatcher.PerMinute single alerts per minute; above that you get one summary per minute.</p>
+<p class="text-muted">Here you set the priority of each event type and whether it sends an e-mail. An event sends an e-mail only if it is enabled here <em>and</em> its priority is equal to or above the global threshold (see appsettings.json → Alerts:MinSeverityToEmail). What goes to Telegram is chosen below, in <a href="#telegram-rules">Telegram: which events from which servers</a>. Each channel sends at most @NotificationDispatcher.PerMinute single alerts per minute; above that you get one summary per minute.</p>
 <table class="table table-sm align-middle">
     <thead>
         <tr>
             <th>Event type</th>
             <th>Priority</th>
             <th>Sends e-mail</th>
-            <th>Sends Telegram</th>
             <th></th>
         </tr>
     </thead>
@@ -48,9 +47,6 @@
                     </td>
                     <td>
                         <input type="checkbox" class="form-check-input" name="emailEnabled" value="true" checked="@s.EmailEnabled" />
-                    </td>
-                    <td>
-                        <input type="checkbox" class="form-check-input" name="telegramEnabled" value="true" checked="@s.TelegramEnabled" />
                     </td>
                     <td>
                         <button type="submit" class="btn btn-sm btn-outline-primary">Save</button>
@@ -110,7 +106,8 @@
     1) in Telegram write to <strong>@@BotFather</strong>, send <code>/newbot</code> and copy the token it gives you;
     2) paste the token below and press <em>Save</em>;
     3) write any message to your new bot (or add the bot to your group and write there);
-    4) press <em>Find chat ID</em> and choose the chat; 5) tick <em>Send alerts to Telegram</em>, save, and press <em>Send test message</em>.
+    4) press <em>Find chat ID</em> and choose the chat; 5) tick <em>Send alerts to Telegram</em>, save, and press <em>Send test message</em>;
+    6) in the next section choose which events from which servers go to Telegram.
     This server must be able to reach <code>api.telegram.org</code> on port 443. Messages contain the server name, user, source IP and details, the same as the e-mail.
 </p>
 <p>
@@ -132,15 +129,6 @@
     <div class="col-md-3">
         <label asp-for="TgChatId" class="form-label">Chat ID</label>
         <input asp-for="TgChatId" class="form-control" placeholder="use Find chat ID" />
-    </div>
-    <div class="col-md-2">
-        <label asp-for="TgMinSeverity" class="form-label">Lowest priority</label>
-        <select asp-for="TgMinSeverity" class="form-select">
-            @foreach (var sev in Enum.GetValues<AlertSeverity>())
-            {
-                <option value="@sev">@sev and above</option>
-            }
-        </select>
     </div>
     <div class="col-md-5">
         <label asp-for="TgProxy" class="form-label">Proxy (only if this server reaches the internet through one)</label>
@@ -201,6 +189,70 @@
         </div>
     </div>
 }
+
+
+<h4 class="mt-5" id="telegram-rules">Telegram: which events from which servers</h4>
+<p class="text-muted">
+    Telegram receives <strong>only</strong> the events listed here (e-mail is not affected). Choose a server (or <em>All servers</em>) and an event
+    (or <em>All events</em>) and press <em>Add</em>. Example: <em>All servers + RdpLogonFailed</em>, and <em>SRV-DC1 + RdpLogonSuccess</em> to also see
+    every successful logon to the domain controller. The priority of the event does not matter here; a muted server sends nothing.
+</p>
+<table class="table table-sm align-middle">
+    <thead>
+        <tr>
+            <th>Server</th>
+            <th>Event</th>
+            <th>Active</th>
+            <th></th>
+        </tr>
+    </thead>
+    <tbody>
+        @foreach (var r in Model.TelegramRules)
+        {
+            <tr>
+                <td>@(r.Agent is null ? "All servers" : r.Agent.Hostname)</td>
+                <td>@(r.EventType?.ToString() ?? "All events")</td>
+                <td>@(r.Enabled ? "Yes" : "No")</td>
+                <td>
+                    <form method="post" asp-page-handler="ToggleTelegramRule" asp-route-id="@r.Id" class="d-inline">
+                        <button type="submit" class="btn btn-sm btn-outline-warning">@(r.Enabled ? "Deactivate" : "Activate")</button>
+                    </form>
+                    <form method="post" asp-page-handler="DeleteTelegramRule" asp-route-id="@r.Id" class="d-inline">
+                        <button type="submit" class="btn btn-sm btn-outline-danger">Delete</button>
+                    </form>
+                </td>
+            </tr>
+        }
+        @if (Model.TelegramRules.Count == 0)
+        {
+            <tr><td colspan="4" class="text-muted">Nothing is sent to Telegram yet - add a rule below.</td></tr>
+        }
+    </tbody>
+</table>
+
+<form method="post" asp-page-handler="AddTelegramRule" class="row g-2 align-items-center">
+    <div class="col-auto">
+        <select name="NewRuleAgentId" class="form-select">
+            <option value="">All servers</option>
+            @foreach (var a in Model.AgentList)
+            {
+                <option value="@a.Id">@a.Hostname</option>
+            }
+        </select>
+    </div>
+    <div class="col-auto">
+        <select name="NewRuleEventType" class="form-select">
+            <option value="">All events</option>
+            @foreach (var t in Enum.GetValues<RdpEventType>())
+            {
+                <option value="@t">@t</option>
+            }
+        </select>
+    </div>
+    <div class="col-auto">
+        <button type="submit" class="btn btn-primary">Add</button>
+    </div>
+</form>
 
 <h4 class="mt-5">Ignored source addresses</h4>
 <p class="text-muted">

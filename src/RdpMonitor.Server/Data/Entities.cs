@@ -19,9 +19,6 @@ public class AgentEntity
     /// <summary>When true, this agent's events are stored but never trigger email alerts (e.g. a known jump box).</summary>
     public bool IsMuted { get; set; }
 
-    /// <summary>When false, this agent's alerts are never sent to Telegram (e-mail is not affected). New agents start with it on.</summary>
-    public bool TelegramEnabled { get; set; } = true;
-
     public List<EventEntity> Events { get; set; } = new();
 }
 
@@ -51,7 +48,6 @@ public class EventTypeSetting
     public RdpEventType EventType { get; set; }
     public AlertSeverity Severity { get; set; }
     public bool EmailEnabled { get; set; }
-    public bool TelegramEnabled { get; set; }
 }
 
 public class Recipient
@@ -85,5 +81,19 @@ public class IgnoredSource
     /// <summary>When false (the default), failed logons from this address are still reported.</summary>
     public bool IgnoreFailedLogons { get; set; }
 
+    public bool Enabled { get; set; } = true;
+}
+
+
+/// <summary>
+/// "Send these events from this server to Telegram". Telegram alerts are sent only for events that match an
+/// active rule (and only when the agent is not muted). Null server = all servers; null event type = all types.
+/// </summary>
+public class TelegramRule
+{
+    public int Id { get; set; }
+    public Guid? AgentId { get; set; }
+    public AgentEntity? Agent { get; set; }
+    public RdpEventType? EventType { get; set; }
     public bool Enabled { get; set; } = true;
 }

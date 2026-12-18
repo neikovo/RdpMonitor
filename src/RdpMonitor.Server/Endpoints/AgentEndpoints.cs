@@ -121,7 +121,7 @@ public static class AgentEndpoints
                 if (rule is not null) ignoreRules.Add((rule, s.IgnoreFailedLogons));
             }
             var ignored = 0;
-            var policy = await alertService.LoadPolicyAsync(ct);
+            var policy = await alertService.LoadPolicyAsync(agent.Id, ct);
             var toNotify = new List<(EventEntity Event, bool Email, bool Telegram)>();
 
             foreach (var dto in batch.Events)

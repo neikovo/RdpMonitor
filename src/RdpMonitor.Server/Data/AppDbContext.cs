@@ -14,6 +14,7 @@ public class AppDbContext : DbContext
     public DbSet<Recipient> Recipients => Set<Recipient>();
     public DbSet<IgnoredSource> IgnoredSources => Set<IgnoredSource>();
     public DbSet<AppSetting> AppSettings => Set<AppSetting>();
+    public DbSet<TelegramRule> TelegramRules => Set<TelegramRule>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -39,6 +40,9 @@ public class AppDbContext : DbContext
             e.Property(ev => ev.ReceivedAt).HasConversion(dateTimeOffsetConverter);
         });
 
+        // rules for a server are removed together with the server (agent)
+        modelBuilder.Entity<TelegramRule>().HasOne(r => r.Agent).WithMany().HasForeignKey(r => r.AgentId).OnDelete(DeleteBehavior.Cascade);
+
         modelBuilder.Entity<AppSetting>().HasKey(s => s.Key);
         // Events are kept for 7 days by default; 0 in the dashboard means "keep forever".
         modelBuilder.Entity<AppSetting>().HasData(new AppSetting { Key = "EventRetentionDays", Value = "7" });
@@ -48,7 +52,7 @@ public class AppDbContext : DbContext
         // Sensible defaults so the admin doesn't have to configure anything before alerts start working.
         modelBuilder.Entity<EventTypeSetting>().HasData(
             new EventTypeSetting { EventType = RdpEventType.RdpLogonSuccess, Severity = AlertSeverity.Info, EmailEnabled = false },
-            new EventTypeSetting { EventType = RdpEventType.RdpLogonFailed, Severity = AlertSeverity.High, EmailEnabled = true, TelegramEnabled = true },
+            new EventTypeSetting { EventType = RdpEventType.RdpLogonFailed, Severity = AlertSeverity.High, EmailEnabled = true },
             new EventTypeSetting { EventType = RdpEventType.RdpLogoff, Severity = AlertSeverity.Info, EmailEnabled = false },
             new EventTypeSetting { EventType = RdpEventType.RdpDisconnect, Severity = AlertSeverity.Low, EmailEnabled = false },
             new EventTypeSetting { EventType = RdpEventType.RdpReconnect, Severity = AlertSeverity.Low, EmailEnabled = false },

@@ -27,7 +27,11 @@ public class SettingsModel : PageModel
     [BindProperty] public bool TgEnabled { get; set; }
     [BindProperty] public string? TgToken { get; set; }
     [BindProperty] public string? TgChatId { get; set; }
-    [BindProperty] public AlertSeverity TgMinSeverity { get; set; } = AlertSeverity.Medium;
+
+    public List<TelegramRule> TelegramRules { get; set; } = new();
+    public List<AgentEntity> AgentList { get; set; } = new();
+    [BindProperty] public Guid? NewRuleAgentId { get; set; }
+    [BindProperty] public RdpEventType? NewRuleEventType { get; set; }
     [BindProperty] public string? TgProxy { get; set; }
 
     public int RetentionDaysCurrent { get; set; }
@@ -69,7 +73,11 @@ public class SettingsModel : PageModel
         Telegram = await TelegramSettings.LoadAsync(_db, HttpContext.RequestAborted);
         TgEnabled = Telegram.Enabled;
         TgChatId = Telegram.ChatId;
-        TgMinSeverity = Telegram.MinSeverity;
+        AgentList = await _db.Agents.AsNoTracking().OrderBy(a => a.Hostname).ToListAsync();
+        TelegramRules = await _db.TelegramRules.AsNoTracking().Include(r => r.Agent).ToListAsync();
+        TelegramRules = TelegramRules
+            .OrderBy(r => r.Agent is null ? "" : r.Agent.Hostname)
+            .ThenBy(r => r.EventType.HasValue ? (int)r.EventType.Value : -1).ToList();
         TgProxy = Telegram.Proxy;
 
         TypeSettings = await _db.EventTypeSettings.OrderBy(s => s.EventType).ToListAsync();
@@ -167,14 +175,13 @@ public class SettingsModel : PageModel
         return RedirectToPage();
     }
 
-    public async Task<IActionResult> OnPostUpdateTypeAsync(RdpEventType eventType, AlertSeverity severity, bool emailEnabled, bool telegramEnabled)
+    public async Task<IActionResult> OnPostUpdateTypeAsync(RdpEventType eventType, AlertSeverity severity, bool emailEnabled)
     {
         var setting = await _db.EventTypeSettings.FindAsync(eventType);
         if (setting is not null)
         {
             setting.Severity = severity;
             setting.EmailEnabled = emailEnabled;
-            setting.TelegramEnabled = telegramEnabled;
             await _db.SaveChangesAsync();
         }
         return RedirectToPage();
@@ -254,7 +261,6 @@ public class SettingsModel : PageModel
 
         s.Enabled = TgEnabled;
         s.ChatId = chatId;
-        s.MinSeverity = TgMinSeverity;
         s.Proxy = proxy;
         await s.SaveAsync(_db, ct);
 
@@ -333,5 +339,63 @@ public class SettingsModel : PageModel
         _logger.LogWarning("Telegram bot token was removed from the dashboard by {Ip}", HttpContext.Connection.RemoteIpAddress);
         Message = "Bot token removed; Telegram alerts are off.";
         return RedirectToPage(null, null, "telegram");
+    }
+
+    // ---------------- Telegram rules: which events from which servers ----------------
+
+    public async Task<IActionResult> OnPostAddTelegramRuleAsync()
+    {
+        var ct = HttpContext.RequestAborted;
+        if (NewRuleEventType.HasValue && !Enum.IsDefined(NewRuleEventType.Value))
+        {
+            Error = "Unknown event type.";
+            return RedirectToPage(null, null, "telegram-rules");
+        }
+
+        string serverName = "all servers";
+        if (NewRuleAgentId.HasValue)
+        {
+            var agent = await _db.Agents.AsNoTracking().FirstOrDefaultAsync(a => a.Id == NewRuleAgentId.Value, ct);
+            if (agent is null)
+            {
+                Error = "Server not found.";
+                return RedirectToPage(null, null, "telegram-rules");
+            }
+            serverName = agent.Hostname;
+        }
+
+        var what = NewRuleEventType?.ToString() ?? "all events";
+        if (await _db.TelegramRules.AnyAsync(r => r.AgentId == NewRuleAgentId && r.EventType == NewRuleEventType, ct))
+        {
+            Error = $"\"{what} from {serverName}\" is already in the list.";
+            return RedirectToPage(null, null, "telegram-rules");
+        }
+
+        _db.TelegramRules.Add(new TelegramRule { AgentId = NewRuleAgentId, EventType = NewRuleEventType, Enabled = true });
+        await _db.SaveChangesAsync(ct);
+        Message = $"Telegram will now receive {what} from {serverName}.";
+        return RedirectToPage(null, null, "telegram-rules");
+    }
+
+    public async Task<IActionResult> OnPostToggleTelegramRuleAsync(int id)
+    {
+        var r = await _db.TelegramRules.FindAsync(id);
+        if (r is not null)
+        {
+            r.Enabled = !r.Enabled;
+            await _db.SaveChangesAsync();
+        }
+        return RedirectToPage(null, null, "telegram-rules");
+    }
+
+    public async Task<IActionResult> OnPostDeleteTelegramRuleAsync(int id)
+    {
+        var r = await _db.TelegramRules.FindAsync(id);
+        if (r is not null)
+        {
+            _db.TelegramRules.Remove(r);
+            await _db.SaveChangesAsync();
+        }
+        return RedirectToPage(null, null, "telegram-rules");
     }
 }

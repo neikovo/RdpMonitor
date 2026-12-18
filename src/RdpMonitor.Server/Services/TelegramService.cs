@@ -16,14 +16,12 @@ public class TelegramSettings
     private const string KeyEnabled = "Telegram.Enabled";
     private const string KeyToken = "Telegram.BotToken";
     private const string KeyChatId = "Telegram.ChatId";
-    private const string KeyMinSeverity = "Telegram.MinSeverity";
     private const string KeyProxy = "Telegram.Proxy";
     private const string KeyBotName = "Telegram.BotName";
 
     public bool Enabled { get; set; }
     public string BotToken { get; set; } = "";
     public string ChatId { get; set; } = "";
-    public AlertSeverity MinSeverity { get; set; } = AlertSeverity.Medium;
     public string Proxy { get; set; } = "";
     /// <summary>The bot's @username as Telegram reported it when the token was saved (display only).</summary>
     public string BotName { get; set; } = "";
@@ -42,7 +40,6 @@ public class TelegramSettings
             Enabled = rows.GetValueOrDefault(KeyEnabled) == "true",
             BotToken = rows.GetValueOrDefault(KeyToken) ?? "",
             ChatId = rows.GetValueOrDefault(KeyChatId) ?? "",
-            MinSeverity = Enum.TryParse<AlertSeverity>(rows.GetValueOrDefault(KeyMinSeverity), out var sev) ? sev : AlertSeverity.Medium,
             Proxy = rows.GetValueOrDefault(KeyProxy) ?? "",
             BotName = rows.GetValueOrDefault(KeyBotName) ?? "",
         };
@@ -53,7 +50,6 @@ public class TelegramSettings
         await SetAsync(db, KeyEnabled, Enabled ? "true" : "false", ct);
         await SetAsync(db, KeyToken, BotToken, ct);
         await SetAsync(db, KeyChatId, ChatId, ct);
-        await SetAsync(db, KeyMinSeverity, MinSeverity.ToString(), ct);
         await SetAsync(db, KeyProxy, Proxy, ct);
         await SetAsync(db, KeyBotName, BotName, ct);
         await db.SaveChangesAsync(ct);

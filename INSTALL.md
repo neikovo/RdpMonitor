@@ -92,7 +92,7 @@ All commands are for **PowerShell run as administrator**.
 | **Suspicious processes** | Security 4688 - a list of programs and command-line patterns | no (enable manually) |
 | Files (who, when) | Security 4663 | **not active** - see section 7 |
 
-**Dashboard:** *Dashboard* (agents, online/offline, mute, Telegram on/off per agent, "Delete events" with password), *Agents* (registered agents, "Delete agent" by typing its name), *Events* (with filters, details and **Export CSV**), *Settings* (priority, e-mail and Telegram per type, recipients, Telegram alerts, ignored source addresses).
+**Dashboard:** *Dashboard* (agents, online/offline, mute, "Delete events" with password), *Agents* (registered agents, "Delete agent" by typing its name), *Events* (with filters, details and **Export CSV**), *Settings* (priority and e-mail per type, recipients, Telegram alerts and Telegram rules by server + event, ignored source addresses).
 
 An e-mail is sent only if: the agent is not muted **and** the event type has "Sends e-mail" ticked **and** its priority is >= `MinSeverityToEmail`. To receive e-mails you must add at least one **active recipient** in *Settings*.
 
@@ -141,9 +141,12 @@ Alerts can also go to Telegram - to one person or to a group. Only the server is
 2. Dashboard -> *Settings* -> **Telegram alerts**: paste the token and press *Save* (the server checks it with Telegram right away).
 3. Write any message to your new bot (or add the bot to your group and write there).
 4. Press **Find chat ID** and click *Use this chat* next to the right chat.
-5. Tick **Send alerts to Telegram**, choose the lowest priority (for example `High`), *Save*, then press **Send test message**.
+5. Tick **Send alerts to Telegram**, *Save*, then press **Send test message**.
+6. In the section **Telegram: which events from which servers** add what you want to receive: choose a server (or *All servers*) and an event (or *All events*) and press *Add*. Examples: *All servers + RdpLogonFailed*; *SRV-DC1 + RdpLogonSuccess*.
 
-Which events go to Telegram: the agent is not muted **and** the agent's *Telegram* switch on the *Dashboard* is **On** (default for every agent) **and** the event type has "Sends Telegram" ticked in *Settings* **and** its priority is >= the lowest priority set for Telegram. *Events* shows "Telegram sent: Yes/No".
+Telegram receives **only** the events that match an active rule in that list (the priority of the event does not matter there; a muted server sends nothing). Rules can be deactivated or deleted; the rules of a server are removed when the server (agent) is deleted. E-mail is not affected by these rules. *Events* shows "Telegram sent: Yes/No".
+
+Upgrading from 1.4.0: the old settings are turned into rules automatically (the event types with "Sends Telegram" that reached the old Telegram priority threshold, for all servers, or for each server whose Telegram switch was On).
 
 The server needs outbound HTTPS (port 443) to `api.telegram.org`; if it goes through a proxy, enter it in the *Proxy* field. The token is stored in the server database (folder readable only by SYSTEM and Administrators) and is never shown again in the page; *Remove bot token* deletes it. Telegram messages, like e-mails, contain server names, user names, IP addresses and event details - use a private chat or a closed group.
 
@@ -212,7 +215,7 @@ The folders and the data in `C:\ProgramData\RdpMonitor` (database in its `server
 | The server/agent "hangs" when started by hand, or the service does not start | Did you run `Unblock-File` on the zip and the files? Antivirus/ASR/Application Control on the machine. The packages are not a single-file exe precisely because of this. |
 | The agent does not appear in the dashboard | `Test-NetConnection server -Port 5443`; does `EnrollmentToken` match; is `ServerCertificateSha256` exactly the value in `server-cert-sha256.txt`; `ServerUrl` with `https://` and the port; has the server `Agent:EnrollmentToken` been changed from `CHANGE-ME...` (otherwise it answers 503); "already registered" (409) means the agent exists in the dashboard: delete it under *Agents*, then restart the agent |
 | No e-mails | Is there an active recipient; are `Smtp:Host` and `FromAddress` filled in; was the service restarted after the change; the `MinSeverityToEmail` threshold; the "Sends e-mail" tick for the type |
-| No Telegram messages | *Send test message* in *Settings* shows the exact reason; can the server reach `api.telegram.org:443` (`Test-NetConnection api.telegram.org -Port 443`); is the agent's *Telegram* switch On; "Sends Telegram" ticked for the type; the lowest priority for Telegram |
+| No Telegram messages | *Send test message* in *Settings* shows the exact reason; can the server reach `api.telegram.org:443` (`Test-NetConnection api.telegram.org -Port 443`); is there an active rule in *Telegram: which events from which servers* for that server and event; is the server muted |
 | No failed RDP logons | `auditpol /get /subcategory:"Logon"` must be `Success and Failure` |
 | No `ProcessStarted` | Did you run `setup-audit.ps1`; `auditpol /get /subcategory:"Process Creation"` = `Success`; does event 4688 contain a command line |
 | Agent messages | `Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='RdpMonitor Agent'} -MaxEvents 30`, or stop the service and run `.\RdpMonitorAgent.exe` by hand |

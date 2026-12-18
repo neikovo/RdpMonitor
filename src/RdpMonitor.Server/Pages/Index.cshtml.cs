@@ -16,7 +16,6 @@ public class AgentRow
     public DateTimeOffset LastSeenAt { get; set; }
     public bool IsOnline { get; set; }
     public bool IsMuted { get; set; }
-    public bool TelegramEnabled { get; set; }
     public int EventCount24h { get; set; }
     public int HighSeverityCount24h { get; set; }
 }
@@ -35,7 +34,6 @@ public class IndexModel : PageModel
     }
 
     public List<AgentRow> Agents { get; set; } = new();
-    public bool TelegramReady { get; set; }
 
     [TempData]
     public string? Message { get; set; }
@@ -49,7 +47,6 @@ public class IndexModel : PageModel
         var onlineThreshold = TimeSpan.FromMinutes(3);
         var since = now.AddHours(-24);
 
-        TelegramReady = (await TelegramSettings.LoadAsync(_db, HttpContext.RequestAborted)).IsReady;
         var agents = await _db.Agents.AsNoTracking().OrderBy(a => a.Hostname).ToListAsync();
         var recentEvents = await _db.Events.AsNoTracking()
             .Where(e => e.ReceivedAt >= since)
@@ -65,7 +62,6 @@ public class IndexModel : PageModel
             LastSeenAt = a.LastSeenAt,
             IsOnline = (now - a.LastSeenAt) <= onlineThreshold,
             IsMuted = a.IsMuted,
-            TelegramEnabled = a.TelegramEnabled,
             EventCount24h = recentEvents.Count(e => e.AgentId == a.Id),
             HighSeverityCount24h = recentEvents.Count(e => e.AgentId == a.Id && e.Severity >= RdpMonitor.Shared.AlertSeverity.High),
         }).ToList();
@@ -78,20 +74,6 @@ public class IndexModel : PageModel
         {
             agent.IsMuted = !agent.IsMuted;
             await _db.SaveChangesAsync();
-        }
-        return RedirectToPage();
-    }
-
-    public async Task<IActionResult> OnPostToggleTelegramAsync(Guid id)
-    {
-        var agent = await _db.Agents.FindAsync(id);
-        if (agent is not null)
-        {
-            agent.TelegramEnabled = !agent.TelegramEnabled;
-            await _db.SaveChangesAsync();
-            Message = agent.TelegramEnabled
-                ? $"Alerts from {agent.Hostname} will be sent to Telegram."
-                : $"Alerts from {agent.Hostname} will no longer be sent to Telegram (e-mail is not affected).";
         }
         return RedirectToPage();
     }
