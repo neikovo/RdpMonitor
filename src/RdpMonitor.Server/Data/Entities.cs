@@ -18,6 +18,8 @@ public class AgentEntity
 
     /// <summary>When true, this agent's events are stored but never trigger email alerts (e.g. a known jump box).</summary>
     public bool IsMuted { get; set; }
+    /// <summary>An "AgentOffline" event was raised and the agent has not reported since.</summary>
+    public bool OfflineAlerted { get; set; }
 
     public List<EventEntity> Events { get; set; } = new();
 }

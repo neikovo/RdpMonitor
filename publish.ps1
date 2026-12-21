@@ -6,7 +6,7 @@
     The packages are self-contained (no .NET needed on the target machine) and are NOT a single-file exe:
     the single file turned out to be slow/blocked by the protection software on some servers.
 
-    Run from a machine with the .NET 8 SDK:   .\publish.ps1
+    Run from a machine with the .NET 10 SDK:   .\publish.ps1
 #>
 
 $ErrorActionPreference = "Stop"

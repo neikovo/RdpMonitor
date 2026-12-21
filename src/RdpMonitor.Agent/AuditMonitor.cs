@@ -15,7 +15,7 @@ public class AuditMonitor : IDisposable
 {
     private readonly ILogger<AuditMonitor> _logger;
     private readonly AuditOptions _options;
-    private readonly List<EventLogWatcher> _watchers = new();
+    private readonly EventLogSource _source;
     private readonly List<FileSystemWatcher> _fsWatchers = new();
 
     private readonly List<string> _folders = new();
@@ -31,10 +31,11 @@ public class AuditMonitor : IDisposable
 
     public event Action<RdpEventDto>? OnEvent;
 
-    public AuditMonitor(ILogger<AuditMonitor> logger, IOptions<AuditOptions> options)
+    public AuditMonitor(ILogger<AuditMonitor> logger, IOptions<AuditOptions> options, EventLogSource source)
     {
         _logger = logger;
         _options = options.Value;
+        _source = source;
     }
 
     public void Start()
@@ -54,7 +55,7 @@ public class AuditMonitor : IDisposable
         if (_folders.Count > 0)
         {
             foreach (var folder in _folders) StartFolderWatcher(folder);
-            Subscribe("*[System[(EventID=4663)]]", HandleFileAccess, "file audit (4663)");
+            _source.Subscribe("Security:4663", "Security", "EventID=4663", HandleFileAccess);
             _logger.LogInformation("File audit watching {Count} folder(s): {Folders}", _folders.Count, string.Join(", ", _folders));
         }
         else
@@ -64,7 +65,7 @@ public class AuditMonitor : IDisposable
 
         if (_options.MonitorProcesses)
         {
-            Subscribe("*[System[(EventID=4688)]]", HandleProcessCreated, "process audit (4688)");
+            _source.Subscribe("Security:4688", "Security", "EventID=4688", HandleProcessCreated);
             _logger.LogInformation("Process audit on: {Names} name(s), {Patterns} command-line pattern(s)",
                 _options.SuspiciousProcesses.Count, _cmdPatterns.Count);
         }
@@ -95,27 +96,6 @@ public class AuditMonitor : IDisposable
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Could not watch folder {Folder} for file creation; created files will be reported as modified", folder);
-        }
-    }
-
-    private void Subscribe(string xpath, Action<EventRecord> handler, string what)
-    {
-        try
-        {
-            var watcher = new EventLogWatcher(new EventLogQuery("Security", PathType.LogName, xpath));
-            watcher.EventRecordWritten += (_, e) =>
-            {
-                if (e.EventRecord is null) return;
-                try { handler(e.EventRecord); }
-                catch (Exception ex) { _logger.LogWarning(ex, "Failed to process {What} event", what); }
-                finally { e.EventRecord.Dispose(); }
-            };
-            watcher.Enabled = true;
-            _watchers.Add(watcher);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Could not subscribe to the Security log for {What}", what);
         }
     }
 
@@ -152,21 +132,46 @@ public class AuditMonitor : IDisposable
             if (_recentlySeen.Count > 5000) Prune(_recentlySeen, TimeSpan.FromMinutes(2));
         }
 
+        RdpEventDto? droppedNotice;
+        bool allowed;
         lock (_rateLock)
         {
-            if (now - _rateWindowStart >= TimeSpan.FromMinutes(1))
-            {
-                if (_rateDropped > 0)
-                    _logger.LogWarning("Audit flood protection dropped {Count} event(s) in the last minute (limit {Limit}/min)", _rateDropped, _options.MaxEventsPerMinute);
-                _rateWindowStart = now;
-                _rateCount = 0;
-                _rateDropped = 0;
-            }
-            if (_rateCount >= _options.MaxEventsPerMinute) { _rateDropped++; return; }
-            _rateCount++;
+            droppedNotice = RollWindow(now);
+            allowed = _rateCount < _options.MaxEventsPerMinute;
+            if (allowed) _rateCount++; else _rateDropped++;
         }
 
-        OnEvent?.Invoke(evt);
+        if (droppedNotice is not null) OnEvent?.Invoke(droppedNotice);
+        if (allowed) OnEvent?.Invoke(evt);
+    }
+
+    /// <summary>Called by the worker every few seconds, so the "events dropped" notice is sent even when nothing new comes.</summary>
+    public void Tick()
+    {
+        RdpEventDto? droppedNotice;
+        lock (_rateLock) droppedNotice = RollWindow(DateTime.UtcNow);
+        if (droppedNotice is not null) OnEvent?.Invoke(droppedNotice);
+    }
+
+    /// <summary>Starts a new one-minute window when the old one is over; returns the notice about dropped events, if any.</summary>
+    private RdpEventDto? RollWindow(DateTime now)
+    {
+        if (now - _rateWindowStart < TimeSpan.FromMinutes(1)) return null;
+        var dropped = _rateDropped;
+        _rateWindowStart = now;
+        _rateCount = 0;
+        _rateDropped = 0;
+        if (dropped == 0) return null;
+
+        _logger.LogWarning("Audit flood protection dropped {Count} event(s) in the last minute (limit {Limit}/min)", dropped, _options.MaxEventsPerMinute);
+        // tell the server: the dropped events are activity nobody will see (audit finding 8)
+        return new RdpEventDto
+        {
+            EventType = RdpEventType.EventsDropped,
+            Timestamp = DateTimeOffset.UtcNow,
+            Details = $"Process/file audit: {dropped} event(s) in one minute were over the limit of {_options.MaxEventsPerMinute}/min and were NOT recorded. "
+                    + "Many matching commands at once can be an attempt to hide the real one.",
+        };
     }
 
     private static void Prune(ConcurrentDictionary<string, DateTime> map, TimeSpan olderThan)
@@ -178,9 +183,7 @@ public class AuditMonitor : IDisposable
 
     public void Dispose()
     {
-        foreach (var w in _watchers) { w.Enabled = false; w.Dispose(); }
         foreach (var w in _fsWatchers) w.Dispose();
-        _watchers.Clear();
         _fsWatchers.Clear();
     }
 }

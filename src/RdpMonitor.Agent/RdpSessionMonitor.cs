@@ -13,61 +13,68 @@ namespace RdpMonitor.Agent;
 /// - Security log: 4624 (successful logon, LogonType 10 = RemoteInteractive) and 4625 (failed logon,
 ///   LogonType 10) — captures failed RDP attempts and gives us the source IP for successful ones.
 /// </summary>
-public class RdpSessionMonitor : IDisposable
+public class RdpSessionMonitor
 {
     private readonly ILogger<RdpSessionMonitor> _logger;
-    private readonly List<EventLogWatcher> _watchers = new();
+    private readonly EventLogSource _source;
 
     public event Action<RdpEventDto>? OnEvent;
 
-    public RdpSessionMonitor(ILogger<RdpSessionMonitor> logger)
+    public RdpSessionMonitor(ILogger<RdpSessionMonitor> logger, EventLogSource source)
     {
         _logger = logger;
+        _source = source;
     }
 
     public void Start()
     {
-        TrySubscribe(
-            "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational",
-            "*[System[(EventID=21 or EventID=23 or EventID=24 or EventID=25)]]",
-            HandleTerminalServicesEvent);
+        if (_source.Subscribe("TS:21-25", "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational",
+                "EventID=21 or EventID=23 or EventID=24 or EventID=25", HandleTerminalServicesEvent))
+            _logger.LogInformation("Subscribed to the RDP session log");
 
-        TrySubscribe(
-            "Security",
-            "*[System[(EventID=4625)]]",
-            HandleSecurityEvent);
+        if (_source.Subscribe("Security:4625", "Security", "EventID=4625", HandleSecurityEvent))
+            _logger.LogInformation("Subscribed to failed logons (Security 4625)");
+
+        // tampering with the monitoring itself (audit finding 8)
+        _source.Subscribe("Security:1102", "Security", "EventID=1102", HandleSecurityLogCleared);
+        _source.Subscribe("Security:4719", "Security", "EventID=4719", HandleAuditPolicyChanged);
+        _source.Subscribe("System:104", "System", "EventID=104", HandleOtherLogCleared);
     }
 
-    private void TrySubscribe(string logName, string xpathQuery, Action<EventRecord> handler)
+    private void HandleSecurityLogCleared(EventRecord record)
     {
-        try
-        {
-            var query = new EventLogQuery(logName, PathType.LogName, xpathQuery);
-            var watcher = new EventLogWatcher(query);
-            watcher.EventRecordWritten += (_, e) =>
-            {
-                if (e.EventRecord is null) return;
-                try
-                {
-                    handler(e.EventRecord);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Failed to process event record from {Log}", logName);
-                }
-                finally
-                {
-                    e.EventRecord.Dispose();
-                }
-            };
-            watcher.Enabled = true;
-            _watchers.Add(watcher);
-            _logger.LogInformation("Subscribed to event log: {Log}", logName);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Could not subscribe to event log {Log}. This event source will not be monitored.", logName);
-        }
+        var data = ExtractEventData(record);
+        var user = Account(data, "SubjectDomainName", "SubjectUserName");
+        Raise(RdpEventType.SecurityLogCleared, user, null, null, record.TimeCreated, "The Security event log was cleared (event 1102)");
+    }
+
+    private void HandleOtherLogCleared(EventRecord record)
+    {
+        var data = ExtractEventData(record);
+        data.TryGetValue("Channel", out var channel);
+        var user = Account(data, "SubjectDomainName", "SubjectUserName");
+        Raise(RdpEventType.SecurityLogCleared, user, null, null, record.TimeCreated, $"The event log '{channel}' was cleared (System event 104)");
+    }
+
+    private void HandleAuditPolicyChanged(EventRecord record)
+    {
+        var data = ExtractEventData(record);
+        var user = Account(data, "SubjectDomainName", "SubjectUserName");
+        string? text = null;
+        try { text = record.FormatDescription(); } catch { /* message files missing */ }
+        text = string.IsNullOrWhiteSpace(text)
+            ? $"CategoryId={data.GetValueOrDefault("CategoryId")}; SubcategoryId={data.GetValueOrDefault("SubcategoryId")}; Changes={data.GetValueOrDefault("AuditPolicyChanges")}"
+            : string.Join(" ", text.Split((char[])['\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries).Select(p => p.Trim()));
+        if (text.Length > 600) text = text[..600];
+        Raise(RdpEventType.AuditPolicyChanged, user, null, null, record.TimeCreated, "Audit policy changed (event 4719): " + text);
+    }
+
+    private static string? Account(Dictionary<string, string> data, string domainKey, string userKey)
+    {
+        data.TryGetValue(userKey, out var user);
+        data.TryGetValue(domainKey, out var domain);
+        if (string.IsNullOrEmpty(user) || user == "-") return null;
+        return string.IsNullOrEmpty(domain) || domain == "-" ? user : $"{domain}\\{user}";
     }
 
     private void HandleTerminalServicesEvent(EventRecord record)
@@ -159,15 +166,5 @@ public class RdpSessionMonitor : IDisposable
             // ignore malformed XML; caller will just see missing fields
         }
         return result;
-    }
-
-    public void Dispose()
-    {
-        foreach (var w in _watchers)
-        {
-            w.Enabled = false;
-            w.Dispose();
-        }
-        _watchers.Clear();
     }
 }

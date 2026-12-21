@@ -44,6 +44,15 @@ public static class AgentEndpoints
 
             var agent = await db.Agents.FindAsync(new object[] { request.AgentId }, ct);
 
+            // A second agent with the name of a server that is already registered is refused: with only the shared
+            // token someone could otherwise send fake events under a real server's name (audit finding 11).
+            if (agent is null && await db.Agents.AnyAsync(a => a.Hostname.ToLower() == hostname!.ToLower(), ct))
+            {
+                logger.LogWarning("Rejected registration of a second agent named {Hostname} from {Ip}: an agent with this name already exists",
+                    hostname, http.HttpContext.Connection.RemoteIpAddress);
+                return Results.Conflict($"An agent named {hostname} is already registered. If this server was reinstalled, delete the old agent in the dashboard (Agents) first.");
+            }
+
             // An existing agent must NOT be re-enrolled with just the shared token: anyone who knows the token
             // (it is stored on every monitored server) could otherwise take over another agent's identity and
             // lock the real one out. Re-enrolling is allowed only with the agent's current key, or after the
@@ -89,8 +98,7 @@ public static class AgentEndpoints
             var agent = await AuthenticateAgentAsync(http, db, request.AgentId, ct);
             if (agent is null) return Results.Unauthorized();
 
-            agent.LastSeenAt = DateTimeOffset.UtcNow;
-            await db.SaveChangesAsync(ct);
+            await AgentPresence.SeenAsync(http.HttpContext.RequestServices, agent, ct);
             return Results.Ok();
         });
 
@@ -112,6 +120,7 @@ public static class AgentEndpoints
             var agentId = batch.Events[0].AgentId;
             var agent = await AuthenticateAgentAsync(http, db, agentId, ct);
             if (agent is null) return Results.Unauthorized();
+            await AgentPresence.SeenAsync(http.HttpContext.RequestServices, agent, ct);
 
             // Source addresses the admin chose to ignore (e.g. the jump server that connects over RDP).
             var ignoreRules = new List<(IpRule Rule, bool IgnoreFailed)>();
@@ -138,6 +147,16 @@ public static class AgentEndpoints
 
                 if (!Enum.IsDefined(dto.EventType)) continue; // unknown event type (newer/hostile agent): never invent an alert for it
 
+                // the time comes from the agent: a clock far in the future (or garbage) is replaced by the arrival time
+                var received = DateTimeOffset.UtcNow;
+                var timestamp = dto.Timestamp;
+                var details = dto.Details;
+                if (timestamp > received.AddHours(1) || timestamp.Year < 2000)
+                {
+                    details = $"(agent time {timestamp:yyyy-MM-dd HH:mm:ss} was not plausible; arrival time used) " + details;
+                    timestamp = received;
+                }
+
                 var entity = new EventEntity
                 {
                     AgentId = agent.Id,
@@ -145,9 +164,9 @@ public static class AgentEndpoints
                     Username = InputSanitizer.Line(dto.Username, 256),
                     SourceIp = InputSanitizer.Line(dto.SourceIp, 64),
                     SessionId = dto.SessionId,
-                    Details = InputSanitizer.Text(dto.Details, 4000),
-                    Timestamp = dto.Timestamp,
-                    ReceivedAt = DateTimeOffset.UtcNow,
+                    Details = InputSanitizer.Text(details, 4000),
+                    Timestamp = timestamp,
+                    ReceivedAt = received,
                 };
                 // priority is decided before saving, so a stored event always has its real priority
                 var (email, telegram) = AlertService.Decide(entity, agent, policy);
@@ -157,7 +176,6 @@ public static class AgentEndpoints
                 if (email || telegram) toNotify.Add((entity, email, telegram));
             }
 
-            agent.LastSeenAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
 
             // Alerts are sent in the background: a slow mail server or Telegram never holds up the agent's request.

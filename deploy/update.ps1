@@ -64,6 +64,11 @@ if (Test-Path $cfgTarget) {
     Copy-Item $cfgTarget $backup
     Write-Host "Settings backup: $backup"
 }
+# backups hold the passwords and tokens of appsettings.json: readable only by SYSTEM and Administrators
+# (only these files are locked, never the program folder)
+Get-ChildItem $Target -Filter "appsettings.backup-*.json" -ErrorAction SilentlyContinue | ForEach-Object {
+    icacls $_.FullName /inheritance:r /grant:r "*S-1-5-18:F" "*S-1-5-32-544:F" | Out-Null
+}
 
 Write-Host "Copying the new files ..."
 robocopy $src $Target /E /XF appsettings.json "appsettings.backup-*.json" /NFL /NDL /NJH /NJS /NP | Out-Null

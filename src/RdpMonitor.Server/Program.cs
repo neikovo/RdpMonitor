@@ -69,16 +69,27 @@ builder.Services.AddRateLimiter(options =>
     });
 });
 
-var dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "RdpMonitor");
-Directory.CreateDirectory(dataDir);
+// C:\ProgramData\RdpMonitor is locked to SYSTEM and Administrators (owned by Administrators), so ordinary users can
+// neither read it nor create files there before the server does (audit finding 4).
+var dataDir = FileProtection.PrepareDataFolder();
+var startupWarnings = new List<string>();
 
-// The database lives in its own folder that only SYSTEM, Administrators and the service account may open
-// (C:\ProgramData\RdpMonitor itself is readable by every local user and shared with other tools).
+// The database lives in its own folder that only SYSTEM, Administrators and the service account may open.
 // Files SQLite creates inside (-wal, -shm) inherit that restriction.
 var dbDir = Path.Combine(dataDir, "server-data");
 Directory.CreateDirectory(dbDir);
-FileProtection.RestrictDirectory(dbDir);
 var dbPath = Path.Combine(dbDir, "rdpmonitor.db");
+// a database (or folder) created in advance by another user is not used: it could hold that user's settings
+foreach (var path in new[] { dbPath, dbPath + "-wal", dbPath + "-shm" })
+{
+    if (File.Exists(path) && !FileProtection.HasTrustedOwner(path, out var owner))
+    {
+        var aside = $"{path}.untrusted-{DateTime.Now:yyyyMMdd-HHmmss}";
+        File.Move(path, aside);
+        startupWarnings.Add($"SECURITY: {path} was created by {owner}, not by SYSTEM or an administrator. It was NOT used (renamed to {aside}); a new database was started.");
+    }
+}
+FileProtection.RestrictDirectory(dbDir);
 
 // Upgrade from versions that kept the database directly in ProgramData\RdpMonitor.
 var legacyDb = Path.Combine(dataDir, "rdpmonitor.db");
@@ -104,6 +115,10 @@ builder.Services.AddScoped<ChangeLog>();
 builder.Services.AddSingleton<PendingSignIn>();
 builder.Services.AddSingleton<NotificationQueue>();
 builder.Services.AddHostedService<NotificationDispatcher>();
+builder.Services.AddHostedService<AgentPresence>();
+
+// the anti-forgery cookie is sent over https only, like the sign-in cookie (audit finding 14)
+builder.Services.AddAntiforgery(o => o.Cookie.SecurePolicy = CookieSecurePolicy.Always);
 
 builder.Services.AddRazorPages(options =>
 {
@@ -134,6 +149,8 @@ builder.Services.AddWindowsService(options =>
 });
 
 var app = builder.Build();
+CertificateHelper.Logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Certificate");
+foreach (var w in startupWarnings) app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Startup").LogError("{Warning}", w);
 
 using (var scope = app.Services.CreateScope())
 {

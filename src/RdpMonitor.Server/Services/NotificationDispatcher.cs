@@ -349,7 +349,9 @@ public class AlertThrottle
         public required string Text;
         public int Count;
         public readonly HashSet<string> Users = new(StringComparer.OrdinalIgnoreCase);
-        public int MoreUsers;
+        /// <summary>All different user names (up to 10,000), to say how many more there were.</summary>
+        public readonly HashSet<string> AllUsers = new(StringComparer.OrdinalIgnoreCase);
+        public int MoreUsers => AllUsers.Count - Users.Count;
     }
 
     private DateTime _start;
@@ -375,11 +377,8 @@ public class AlertThrottle
             g = _held[key] = new Group { Text = $"{evt.EventType} on {hostname}{from}" };
         }
         g.Count++;
-        if (!string.IsNullOrEmpty(evt.Username))
-        {
-            if (g.Users.Count < MaxUsersShown) g.Users.Add(evt.Username);
-            else if (!g.Users.Contains(evt.Username)) g.MoreUsers++;
-        }
+        if (!string.IsNullOrEmpty(evt.Username) && g.AllUsers.Count < 10_000 && g.AllUsers.Add(evt.Username) && g.Users.Count < MaxUsersShown)
+            g.Users.Add(evt.Username);
         return false;
     }
 

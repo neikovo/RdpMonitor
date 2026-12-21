@@ -4,7 +4,8 @@
     Before running this, edit appsettings.json in this folder:
       - Agent:ServerUrl          -> address of the central server (https://...:5443)
       - Agent:EnrollmentToken    -> must match Agent:EnrollmentToken in the server's appsettings.json
-      - Agent:AllowInsecureTls   -> set to true if the server uses a self-signed certificate
+      - Agent:ServerCertificateSha256 -> if the server uses its own (self-signed) certificate: the value from
+                                    C:\ProgramData\RdpMonitor\server-cert-sha256.txt on the server (certificate pinning)
 #>
 
 param(

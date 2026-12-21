@@ -6,6 +6,9 @@ public class AgentEnrollmentOptions
 
     /// <summary>Shared secret agents must present on their one-time /api/agents/register call.</summary>
     public string EnrollmentToken { get; set; } = "";
+
+    /// <summary>An agent that has not reported for this many minutes raises an "AgentOffline" alert (0 = never).</summary>
+    public int OfflineAlertMinutes { get; set; } = 5;
 }
 
 public class AdminOptions

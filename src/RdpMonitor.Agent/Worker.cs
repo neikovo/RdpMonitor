@@ -1,4 +1,5 @@
 using System.Net.NetworkInformation;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Options;
 using RdpMonitor.Shared;
 
@@ -6,12 +7,20 @@ namespace RdpMonitor.Agent;
 
 public class Worker : BackgroundService
 {
+    /// <summary>The server accepts at most 500 events per request.</summary>
+    private const int BatchSize = 500;
+    /// <summary>After a backlog, up to this many full batches are sent in one go.</summary>
+    private const int MaxBatchesPerFlush = 20;
+
     private readonly ILogger<Worker> _logger;
     private readonly ServerApiClient _api;
     private readonly AgentIdentityStore _identityStore;
     private readonly LocalEventQueue _queue;
     private readonly RdpSessionMonitor _monitor;
     private readonly AuditMonitor _audit;
+    private readonly EventLogSource _source;
+    private readonly MonitoringCheckpoint _checkpoint;
+    private readonly FailedLogonLimiter _failedLogons = new();
     private readonly AgentOptions _options;
 
     private AgentIdentity _identity = null!;
@@ -23,6 +32,8 @@ public class Worker : BackgroundService
         LocalEventQueue queue,
         RdpSessionMonitor monitor,
         AuditMonitor audit,
+        EventLogSource source,
+        MonitoringCheckpoint checkpoint,
         IOptions<AgentOptions> options)
     {
         _audit = audit;
@@ -31,30 +42,49 @@ public class Worker : BackgroundService
         _identityStore = identityStore;
         _queue = queue;
         _monitor = monitor;
+        _source = source;
+        _checkpoint = checkpoint;
         _options = options.Value;
+    }
+
+    private static string Version => typeof(Worker).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+
+    private void Capture(RdpEventDto evt)
+    {
+        evt.AgentId = _identity.AgentId;
+        if (!_failedLogons.Pass(evt)) return; // counted into the per-minute summary
+        _queue.Enqueue(evt);
+        // only the type: user names, addresses and command lines must not land in the Application log,
+        // which every local user can read (audit finding 12)
+        _logger.LogDebug("Event captured: {Type}", evt.EventType);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        await Task.Yield(); // reading back missed events can take a moment: do not hold up the service start
         _identity = _identityStore.LoadOrCreate();
         if (!string.IsNullOrEmpty(_identity.ApiKey))
-            _api.SetApiKey(_identity.ApiKey);
-
-        await EnsureRegisteredAsync(stoppingToken);
-
-        void Capture(RdpEventDto evt)
         {
-            evt.AgentId = _identity.AgentId;
-            _queue.Enqueue(evt);
-            _logger.LogInformation("Event captured: {Type} user={User} ip={Ip} session={Session} {Details}",
-                evt.EventType, evt.Username, evt.SourceIp, evt.SessionId, evt.Details);
+            _api.SetApiKey(_identity.ApiKey);
+            RemoveEnrollmentTokenFromSettings();
         }
 
-        _monitor.OnEvent += Capture;
-        _monitor.Start();
+        _source.CatchUpLimited += (name, skipped) => Capture(new RdpEventDto
+        {
+            EventType = RdpEventType.EventsDropped,
+            Timestamp = DateTimeOffset.UtcNow,
+            Details = $"After the restart {skipped} more event(s) of {name} were waiting than the agent reads back ({EventLogSource.MaxCatchUp}); they were NOT recorded.",
+        });
 
+        _monitor.OnEvent += Capture;
         _audit.OnEvent += Capture;
+        _monitor.Start(); // also reads back what was missed while the agent was not running
         _audit.Start();
+
+        Capture(StartedEvent());
+        _checkpoint.MarkRunning();
+
+        await EnsureRegisteredAsync(stoppingToken);
 
         var lastHeartbeat = DateTimeOffset.MinValue;
         var lastFlush = DateTimeOffset.MinValue;
@@ -62,6 +92,10 @@ public class Worker : BackgroundService
         while (!stoppingToken.IsCancellationRequested)
         {
             var now = DateTimeOffset.UtcNow;
+
+            foreach (var summary in _failedLogons.TakeSummaries(DateTime.UtcNow)) { summary.AgentId = _identity.AgentId; _queue.Enqueue(summary); }
+            _audit.Tick();
+            _checkpoint.SaveIfDirty();
 
             if (string.IsNullOrEmpty(_identity.ApiKey))
             {
@@ -93,6 +127,56 @@ public class Worker : BackgroundService
         }
     }
 
+    private RdpEventDto StartedEvent()
+    {
+        string previous;
+        if (!_checkpoint.HadPreviousRun)
+            previous = "First start of this version (missed events can be read back from the next restart on).";
+        else if (_checkpoint.PreviousStopWasClean)
+            previous = $"The previous run was stopped normally at {_checkpoint.PreviousStoppedAt?.ToLocalTime():yyyy-MM-dd HH:mm:ss}.";
+        else
+            previous = $"The previous run did NOT stop normally (crash, power loss or the process was killed); last sign of life {_checkpoint.PreviousLastAlive?.ToLocalTime():yyyy-MM-dd HH:mm:ss}.";
+        var read = _source.CaughtUp > 0 ? $" {_source.CaughtUp} event(s) written while the agent was not running were read back from the Windows logs." : "";
+        return new RdpEventDto
+        {
+            EventType = RdpEventType.AgentStarted,
+            Timestamp = DateTimeOffset.UtcNow,
+            Details = $"Agent {Version} started. {previous}{read}",
+        };
+    }
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (_identity is not null)
+            {
+                Capture(new RdpEventDto
+                {
+                    EventType = RdpEventType.AgentStopped,
+                    Timestamp = DateTimeOffset.UtcNow,
+                    Details = "The agent service is stopping (service stopped, update, or Windows shutting down). Until it runs again nothing is reported live; "
+                            + "missed logons are read back when it starts.",
+                });
+                foreach (var summary in _failedLogons.TakeSummaries(DateTime.MaxValue)) { summary.AgentId = _identity.AgentId; _queue.Enqueue(summary); }
+                if (!string.IsNullOrEmpty(_identity.ApiKey))
+                {
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    await FlushQueueAsync(cts.Token);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not report the stop to the server");
+        }
+        finally
+        {
+            _checkpoint.MarkStopped();
+        }
+        await base.StopAsync(cancellationToken);
+    }
+
     private async Task EnsureRegisteredAsync(CancellationToken ct)
     {
         var backoff = TimeSpan.FromSeconds(5);
@@ -106,7 +190,7 @@ public class Worker : BackgroundService
                     Hostname = Environment.MachineName,
                     IpAddress = GetLocalIpAddress(),
                     OsVersion = Environment.OSVersion.VersionString,
-                    AgentVersion = typeof(Worker).Assembly.GetName().Version?.ToString() ?? "1.0.0",
+                    AgentVersion = Version,
                 };
 
                 var response = await _api.RegisterAsync(request, ct);
@@ -116,6 +200,7 @@ public class Worker : BackgroundService
                     _identityStore.Save(_identity);
                     _api.SetApiKey(_identity.ApiKey);
                     _logger.LogInformation("Successfully registered with server as agent {AgentId}", _identity.AgentId);
+                    RemoveEnrollmentTokenFromSettings();
                     return;
                 }
             }
@@ -136,22 +221,48 @@ public class Worker : BackgroundService
         }
     }
 
+    /// <summary>
+    /// The shared enrollment token is needed only once. After the agent has its own key the token is removed from
+    /// appsettings.json, so it cannot be read there later and used to enroll fake agents (audit findings 5 and 11).
+    /// </summary>
+    private void RemoveEnrollmentTokenFromSettings()
+    {
+        var file = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+        try
+        {
+            if (!File.Exists(file)) return;
+            var root = JsonNode.Parse(File.ReadAllText(file), documentOptions: new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true });
+            if (root?["Agent"] is not JsonObject agent) return;
+            var token = agent["EnrollmentToken"]?.GetValue<string>();
+            if (string.IsNullOrEmpty(token)) return;
+            agent["EnrollmentToken"] = "";
+            File.WriteAllText(file, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            _logger.LogWarning("The enrollment token was removed from {File}: this agent is enrolled and does not need it any more. " +
+                               "Put it back only to enroll this agent again.", file);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not remove the enrollment token from {File}; remove it by hand (Agent:EnrollmentToken = \"\")", file);
+        }
+    }
+
     private async Task FlushQueueAsync(CancellationToken ct)
     {
-        const int batchSize = 100;
-        var pending = _queue.Peek(batchSize);
-        if (pending.Count == 0) return;
-
-        var ok = await _api.SendEventsAsync(new RdpEventBatchRequest { Events = pending }, ct);
-        if (ok)
+        var sent = 0;
+        for (var i = 0; i < MaxBatchesPerFlush; i++)
         {
-            _queue.RemoveFirst(pending.Count);
-            _logger.LogInformation("Flushed {Count} queued event(s) to server", pending.Count);
+            var (pending, lines) = _queue.Peek(BatchSize);
+            if (lines == 0) break;
+            if (pending.Count > 0 && !await _api.SendEventsAsync(new RdpEventBatchRequest { Events = pending }, ct))
+            {
+                _logger.LogWarning("Server unreachable, {Count} event(s) remain queued locally", _queue.Count());
+                break;
+            }
+            _queue.RemoveFirst(lines);
+            sent += pending.Count;
+            if (pending.Count < BatchSize) break;
         }
-        else
-        {
-            _logger.LogWarning("Server unreachable, {Count} event(s) remain queued locally", _queue.Count());
-        }
+        if (sent > 0) _logger.LogInformation("Sent {Count} event(s) to the server", sent);
     }
 
     private static string? GetLocalIpAddress()

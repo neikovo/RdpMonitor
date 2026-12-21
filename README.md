@@ -1,4 +1,4 @@
-# RDP Monitor
+﻿# RDP Monitor
 
 An agent/server system that monitors RDP sessions and suspicious processes on Windows Server 2022 and newer.
 
@@ -14,6 +14,7 @@ An agent/server system that monitors RDP sessions and suspicious processes on Wi
 - RDP logon, logoff, disconnect, reconnect and **failed logons** (with and without NLA), with source IP
 - **Suspicious process** audit: configurable list of programs and command-line regex patterns; each record shows the program, command line, why it was flagged, the parent process, PID and privileges
 - Priority per event type, global e-mail threshold, per-agent mute, multiple recipients
+- **Tamper detection**: alerts when the Security log is cleared, the audit policy is changed, or an agent is stopped or goes silent; events that happen while the agent is stopped are read back after it starts
 - **Change log** of every settings change (also sent to the alert recipients), and alerts that are retried and survive a restart, with a dashboard warning when they cannot be delivered
 - **Two-step sign-in** for the dashboard with an authenticator app (Google/Microsoft Authenticator), recovery codes, and sign-out that ends every session
 - **Telegram alerts** (optional): to a person or a group, set up from the dashboard in a few clicks; you choose **which events from which servers** go to Telegram
@@ -30,7 +31,7 @@ An agent/server system that monitors RDP sessions and suspicious processes on Wi
 
 **Ready-made packages:** download them from [Releases](https://github.com/neikovo/RdpMonitor/releases/latest) (unsigned - see the notes there; checksums are in `SHA256SUMS.txt`).
 
-Or build them yourself with `.\publish.ps1` (requires the .NET 8 SDK). It creates in `dist\`:
+Or build them yourself with `.\publish.ps1` (requires the .NET 10 SDK). It creates in `dist\`:
 
 - `RdpMonitor.Server.zip`
 - `RdpMonitor.Agent.zip`

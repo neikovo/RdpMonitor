@@ -77,6 +77,8 @@ All commands are for **PowerShell run as administrator**.
    ```
    The agent trusts nothing but that certificate, so nobody on the network can pose as the server to read the agent's key or feed it false data. `Agent:AllowInsecureTls` (accept any certificate) still exists for quick lab tests, but it removes this protection: do not use it in production. With a real certificate from your own CA you need neither setting.
 3. After a few seconds the server appears in the dashboard (**Dashboard** and **Agents**) with status "Online".
+   Once enrolled, the agent (1.8.0 and newer) **removes the enrollment token** from its `appsettings.json`: it has its own key now, and the shared token can no longer be read there. Put the token back only to enroll the agent again.
+   The server refuses a **second agent with the name of a server that is already registered** (HTTP 409). After reinstalling Windows or deleting `C:\ProgramData\RdpMonitor` on a server, first delete the old agent under *Agents*, then start the new one. `ServerUrl` must start with `https://`.
 4. Agent on the central server itself: the same, with `$server = "https://localhost:5443"`.
 
 **Network:** the agent connects **outbound only** to the server on **TCP 5443** (HTTPS). No inbound ports are opened on the monitored servers. Test: `Test-NetConnection SERVER-NAME -Port 5443`.
@@ -91,6 +93,15 @@ All commands are for **PowerShell run as administrator**.
 | **Failed RDP logon** (with and without NLA) | Security 4625 | **yes** (`High`) |
 | **Suspicious processes** | Security 4688 - a list of programs and command-line patterns | no (enable manually) |
 | Files (who, when) | Security 4663 | **not active** - see section 7 |
+| **Security log cleared** (`SecurityLogCleared`; also other logs, e.g. the RDP log) | Security 1102, System 104 | **yes** (`Critical`) |
+| **Audit policy changed** (`AuditPolicyChanged`), e.g. failed-logon auditing switched off | Security 4719 | **yes** (`High`) |
+| **Agent stopped** (`AgentStopped`) / started (`AgentStarted`, says whether the previous run ended normally or was killed) | the agent itself | stopped: **yes** (`Medium`); started: no |
+| **Agent silent** (`AgentOffline`): no report for 5 minutes - stopped, killed, switched off or cut off; `AgentBackOnline` when it reports again | the server | **yes** (`High` / `Medium`) |
+| **Events dropped** (`EventsDropped`): more than the flood limits, or the agent's queue was full | the agent | **yes** (`High`) |
+
+**Nothing is lost while the agent is stopped** (1.8.0 and newer): after a restart, update, crash or someone stopping the service, the agent reads back from the Windows logs what happened meanwhile (up to 5,000 events per kind, at most 7 days back) before reporting live again. If the Security log was cleared meanwhile, that is detected too.
+
+**Password guessing:** the agent sends the first 10 failed logons per source address and minute (at most 200 per minute in total) one by one; the rest are sent as one summary event per address ("SUMMARY: 290 more failed logon(s) from this address ... Users tried: ..."). Its local queue holds at most 100,000 events while the server is unreachable. The minutes until "agent silent" are set on the server with `Agent:OfflineAlertMinutes` (0 = off).
 
 **Dashboard:** *Dashboard* (agents, online/offline, mute, "Delete events" with password), *Agents* (registered agents, "Delete agent" by typing its name), *Events* (with filters, details and **Export CSV**), *Settings* (priority and e-mail per type, recipients, Telegram alerts and Telegram rules by server + event, ignored source addresses).
 
@@ -186,7 +197,9 @@ Expand-Archive C:\update\RdpMonitor.Agent.zip C:\update -Force
 cd C:\update\RdpMonitor.Agent
 .\update.ps1 -Target C:\RdpMonitor.Agent
 ```
-For the server - the same with `RdpMonitor.Server` and `-Target C:\RdpMonitor.Server`. The script makes a copy `appsettings.backup-DATE.json`.
+For the server - the same with `RdpMonitor.Server` and `-Target C:\RdpMonitor.Server`. The script makes a copy `appsettings.backup-DATE.json` (readable only by SYSTEM and Administrators, because it holds the passwords).
+
+**Update the server first, then the agents.** A newer agent reports event types an older server does not know (it ignores them). An older agent works with a newer server.
 
 ---
 
@@ -242,6 +255,8 @@ The folders and the data in `C:\ProgramData\RdpMonitor` (database in its `server
 - Sign-in and enrollment secrets are compared in constant time; repeated wrong sign-ins, wrong two-step codes (also at most 5 per password entry), wrong enrollment tokens and wrong "Delete events" passwords are limited to 10 per minute per address (the server answers 429, also for variants of the address such as `/Login/`) and every failed sign-in is written to the Windows event log with the source address.
 - The dashboard cookie is `Secure`, `HttpOnly`, `SameSite=Strict` and expires after 8 hours; pages are sent with `X-Frame-Options: DENY`, a Content-Security-Policy, `nosniff` and `no-store`.
 - An agent that already exists cannot be re-enrolled with just the shared token (HTTP 409), so a stolen token cannot be used to take over another agent. The token can still create *new* fake agents, which is why it must stay secret; if it leaks, change it on the server and re-enroll.
+- **The data folder `C:\ProgramData\RdpMonitor`** (agent identity and queue, server certificate and database) is locked to SYSTEM and Administrators and owned by Administrators (1.8.0 and newer). A file found there that another user created (for example in advance, to read the agent's key or plant events or a certificate) is not used: it is renamed to `*.untrusted-DATE` and a warning is written to the event log. The program folders are not touched by this.
+- Agents report only the event **type** to the Windows Application log (which every local user can read), not user names, addresses or command lines.
 - **Change log**: every settings change made in the dashboard (ignored addresses, muting, alert rules, recipients, Telegram, retention, deleting agents or events, two-step sign-in) is listed on the *Security* page with time and address, written to the Windows event log and, within about 30 seconds, reported in one message to the e-mail recipients and the Telegram chat. So monitoring cannot be switched off quietly. Ignored source addresses are limited to a /16 network (IPv6: /48); a wider rule made with an older version (such as `0.0.0.0/0`) is marked "too wide - not applied" and does nothing.
 - The server accepts only TLS 1.2 and 1.3.
 - Everything an agent sends is length-limited and stripped of control characters and invisible formatting characters (so a hostile host name cannot inject e-mail headers or break the page, and a user name cannot be shown reversed with the right-to-left mark); requests are limited to 2 MB and 500 events.

@@ -13,20 +13,35 @@ namespace RdpMonitor.Server.Services;
 /// </summary>
 public static class CertificateHelper
 {
+    public static ILogger? Logger { get; set; }
+
     public static X509Certificate2 EnsureSelfSignedCertificate()
     {
-        var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "RdpMonitor");
-        Directory.CreateDirectory(dir);
+        var dir = FileProtection.PrepareDataFolder();
         var pfxPath = Path.Combine(dir, "server-cert.pfx");
         var passwordPath = Path.Combine(dir, "server-cert.pwd");
         var publicCerPath = Path.Combine(dir, "server-cert-public.cer");
         var thumbprintPath = Path.Combine(dir, "server-cert-sha256.txt");
 
+        // A key planted by another user would let that user read the agents' traffic (audit finding 4): not used.
+        foreach (var path in new[] { pfxPath, passwordPath })
+        {
+            if (File.Exists(path) && !FileProtection.HasTrustedOwner(path, out var owner))
+            {
+                var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+                foreach (var p in new[] { pfxPath, passwordPath, publicCerPath })
+                    if (File.Exists(p)) File.Move(p, $"{p}.untrusted-{stamp}");
+                Logger?.LogError("SECURITY: {File} was created by {Owner}, not by SYSTEM or an administrator. The certificate was NOT used; a new one was made. " +
+                                 "Agents that pin the old certificate must get the new value from server-cert-sha256.txt.", path, owner);
+                break;
+            }
+        }
+
         X509Certificate2 cert;
         if (File.Exists(pfxPath) && File.Exists(passwordPath))
         {
             var existingPassword = File.ReadAllText(passwordPath);
-            cert = new X509Certificate2(pfxPath, existingPassword, X509KeyStorageFlags.MachineKeySet | X509KeyStorageFlags.PersistKeySet);
+            cert = X509CertificateLoader.LoadPkcs12FromFile(pfxPath, existingPassword, X509KeyStorageFlags.MachineKeySet | X509KeyStorageFlags.PersistKeySet);
         }
         else
         {
@@ -43,7 +58,7 @@ public static class CertificateHelper
             File.WriteAllText(passwordPath, password);
             File.WriteAllBytes(publicCerPath, created.Export(X509ContentType.Cert));
 
-            cert = new X509Certificate2(pfxPath, password, X509KeyStorageFlags.MachineKeySet | X509KeyStorageFlags.PersistKeySet);
+            cert = X509CertificateLoader.LoadPkcs12FromFile(pfxPath, password, X509KeyStorageFlags.MachineKeySet | X509KeyStorageFlags.PersistKeySet);
         }
 
         // The private key and its password must not be readable by ordinary local users (C:\ProgramData is).

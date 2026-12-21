@@ -43,6 +43,9 @@ namespace RdpMonitor.Server.Migrations
                     b.Property<long>("LastSeenAt")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("OfflineAlerted")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("OsVersion")
                         .HasColumnType("TEXT");
 
@@ -211,6 +214,48 @@ namespace RdpMonitor.Server.Migrations
                             EventType = 6,
                             EmailEnabled = false,
                             Severity = 0
+                        },
+                        new
+                        {
+                            EventType = 12,
+                            EmailEnabled = true,
+                            Severity = 4
+                        },
+                        new
+                        {
+                            EventType = 13,
+                            EmailEnabled = true,
+                            Severity = 3
+                        },
+                        new
+                        {
+                            EventType = 14,
+                            EmailEnabled = false,
+                            Severity = 1
+                        },
+                        new
+                        {
+                            EventType = 15,
+                            EmailEnabled = true,
+                            Severity = 2
+                        },
+                        new
+                        {
+                            EventType = 16,
+                            EmailEnabled = true,
+                            Severity = 3
+                        },
+                        new
+                        {
+                            EventType = 17,
+                            EmailEnabled = true,
+                            Severity = 3
+                        },
+                        new
+                        {
+                            EventType = 18,
+                            EmailEnabled = true,
+                            Severity = 2
                         },
                         new
                         {

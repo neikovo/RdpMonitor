@@ -17,11 +17,11 @@ public class AgentIdentityStore
     private readonly string _path;
     private readonly object _lock = new();
 
-    public AgentIdentityStore()
+    public AgentIdentityStore(ILogger<AgentIdentityStore> logger)
     {
-        var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "RdpMonitor");
-        Directory.CreateDirectory(dir);
-        _path = Path.Combine(dir, "agent-state.json");
+        _path = AgentData.PathOf("agent-state.json");
+        // a file created in advance by another user (to learn the API key later) is not used (audit finding 4)
+        AgentData.CheckOwner(_path, logger);
     }
 
     public AgentIdentity LoadOrCreate()
@@ -57,9 +57,12 @@ public class AgentIdentityStore
         lock (_lock)
         {
             var json = JsonSerializer.Serialize(identity, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(_path, json);
-            // holds this agent's API key: readable by SYSTEM/Administrators only, not by every local user
-            RdpMonitor.Shared.FileProtection.Restrict(_path);
+            // holds this agent's API key: written to a new file that is locked BEFORE the key goes in, then moved in place
+            var tmp = _path + ".tmp";
+            File.WriteAllText(tmp, "");
+            RdpMonitor.Shared.FileProtection.Restrict(tmp);
+            File.WriteAllText(tmp, json);
+            File.Move(tmp, _path, overwrite: true);
         }
     }
 }

@@ -7,6 +7,8 @@ builder.Services.Configure<AgentOptions>(builder.Configuration.GetSection(AgentO
 
 builder.Services.AddSingleton<AgentIdentityStore>();
 builder.Services.AddSingleton<LocalEventQueue>();
+builder.Services.AddSingleton<MonitoringCheckpoint>();
+builder.Services.AddSingleton<EventLogSource>();
 builder.Services.AddSingleton<RdpSessionMonitor>();
 builder.Services.Configure<AuditOptions>(builder.Configuration.GetSection(AuditOptions.SectionName));
 builder.Services.AddSingleton<AuditMonitor>();
@@ -37,6 +39,8 @@ builder.Services.AddHttpClient<ServerApiClient>()
     });
 
 builder.Services.AddHostedService<Worker>();
+// give the agent time to report "stopping" to the server before Windows ends the service
+builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(15));
 
 builder.Logging.AddEventLog(settings => settings.SourceName = "RdpMonitor Agent");
 
@@ -45,5 +49,16 @@ builder.Services.AddWindowsService(options =>
     options.ServiceName = "RdpMonitorAgent";
 });
 
+// The API key and all events go to this address: only https is allowed (audit finding 14).
+var serverUrl = builder.Configuration["Agent:ServerUrl"] ?? "";
+if (!Uri.TryCreate(serverUrl, UriKind.Absolute, out var serverUri) || serverUri.Scheme != Uri.UriSchemeHttps)
+{
+    var message = $"Agent:ServerUrl must start with https:// (now: '{serverUrl}'). The agent does not send its key or events over plain http.";
+    try { System.Diagnostics.EventLog.WriteEntry("RdpMonitor Agent", message, System.Diagnostics.EventLogEntryType.Error); } catch { }
+    Console.Error.WriteLine(message);
+    return 1;
+}
+
 var host = builder.Build();
 host.Run();
+return 0;
