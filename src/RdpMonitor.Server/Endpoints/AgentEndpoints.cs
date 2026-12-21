@@ -169,6 +169,10 @@ public static class AgentEndpoints
                     ReceivedAt = received,
                 };
                 // priority is decided before saving, so a stored event always has its real priority
+                // an updated agent keeps its key and does not register again: take its version from "Agent X started"
+                if (entity.EventType == RdpEventType.AgentStarted && AgentVersionFromStart(entity.Details) is { } version)
+                    agent.AgentVersion = version;
+
                 var (email, telegram) = AlertService.Decide(entity, agent, policy);
                 entity.EmailPending = email;
                 entity.TelegramPending = telegram;
@@ -186,6 +190,13 @@ public static class AgentEndpoints
                 batch.Events.Count - ignored, agent.Hostname, ignored);
             return Results.Ok();
         });
+    }
+
+    /// <summary>"Agent 1.8.0 started. ..." -> "1.8.0" (null if the text does not start like that).</summary>
+    public static string? AgentVersionFromStart(string? details)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(details ?? "", @"^Agent (\d{1,4}(?:\.\d{1,6}){1,3}) started");
+        return m.Success ? m.Groups[1].Value : null;
     }
 
     private static async Task<AgentEntity?> AuthenticateAgentAsync(HttpRequest http, AppDbContext db, Guid agentId, CancellationToken ct)

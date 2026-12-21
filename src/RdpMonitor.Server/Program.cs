@@ -156,6 +156,18 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     db.Database.Migrate();
+
+    // Agents updated in place (1.8.0 and newer) report their version only in "Agent X started": correct the
+    // version shown for agents whose last start says something else than what was stored at registration.
+    var starts = db.Events.AsNoTracking().Where(e => e.EventType == RdpMonitor.Shared.RdpEventType.AgentStarted)
+        .GroupBy(e => e.AgentId).Select(g => g.OrderByDescending(e => e.Id).Select(e => new { e.AgentId, e.Details }).First()).ToList();
+    foreach (var s in starts)
+    {
+        var version = RdpMonitor.Server.Endpoints.AgentEndpoints.AgentVersionFromStart(s.Details);
+        var agent = version is null ? null : db.Agents.Find(s.AgentId);
+        if (agent is not null && agent.AgentVersion != version) agent.AgentVersion = version!;
+    }
+    db.SaveChanges();
 }
 
 // Emergency: the admin lost the phone AND the recovery codes. Run once on the server, as administrator:
